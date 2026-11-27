@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Deterministic management CLI for agy-self-evolve v2.0.
- * Manages git-clean profile hydration (always_on / glob / model_decision), atomic backups,
- * undo, presets, negative-corpus backtesting, dashboard JSON, sanitized export/import, and doctor.
+ * Manages git-clean profile hydration (always_on / glob / model_decision), cross-process locking,
+ * atomic backups, undo, presets, negative-corpus backtesting, dashboard JSON, sanitized export/import, and doctor.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -12,12 +12,17 @@ import {
   MAX_RULES_BYTES,
   LOCAL_EXCEPTION_RE,
   getPaths,
+  writeFileAtomicSync,
+  withDataLock,
   readJsonSafe,
   writeJsonSafe,
   readMarkedKeys,
   createEmptyProfile,
   readProfile,
+  readProfileChecked,
+  normalizeAntigravityGlobs,
   renderHydrationTargets,
+  inspectHydrationState,
   hydrateProfileToLocalRules,
   redactSecrets,
   handleStop,
@@ -35,7 +40,7 @@ Usage:
 
 Commands:
   --help                                         Show this help text
-  status                                         Print budget, hydration, ledger, and adapter status as JSON
+  status                                         Print read-only budget, hydration, ledger, and adapter status as JSON
   candidates [--all]                             List mature (or all) candidate patterns as JSON
   apply-rule --id <id> --text <txt> [--trigger always_on|glob|model_decision] [--globs <g>] [--description <d>] [--supersedes <oldId>]
                                                  Atomically add or replace a rule in profile.json & hydrate .local.md
@@ -44,7 +49,7 @@ Commands:
   apply-preset --name <preset> [--merge]         Apply a built-in starter preset and hydrate .local.md
   hydrate                                        Force re-hydration of rules/*.local.md from profile.json
   backtest [--pattern "<regex>"]                 Run deterministic negative/positive corpus backtest
-  dashboard-data                                 Emit structured JSON payload for /evolve dashboard Generative UI
+  dashboard-data                                 Emit read-only JSON payload for /evolve dashboard Generative UI
   undo                                           Restore the most recent profile.json snapshot and re-hydrate
   ignore <key>                                   Suppress a candidate key from future prompts
   promote <key>                                  Mark a candidate key as promoted
@@ -86,21 +91,32 @@ function getFlag(args, flag) {
 
 function nextBackupSequence(backupsDir) {
   if (!fs.existsSync(backupsDir)) return "0001";
-  const count = fs.readdirSync(backupsDir).filter((n) => n.startsWith("profile.")).length;
-  return String(count + 1).padStart(4, "0");
+  const files = fs
+    .readdirSync(backupsDir)
+    .filter((n) => n.startsWith("profile.") && n.endsWith(".json"));
+  let maxSeq = 0;
+  for (const f of files) {
+    const m = f.match(/^profile\.\d+-(\d{4,})\./);
+    if (m) {
+      const num = Number(m[1]);
+      if (num > maxSeq) maxSeq = num;
+    }
+  }
+  return String(Math.max(files.length, maxSeq) + 1).padStart(4, "0");
 }
 
-export function backupProfile(paths) {
+export function backupProfile(paths, currentProfileOverride) {
   fs.mkdirSync(paths.backupsDir, { recursive: true });
-  const currentProfile = readProfile(paths);
+  const currentProfile = currentProfileOverride || readProfile(paths);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const seq = nextBackupSequence(paths.backupsDir);
-  const backupName = `profile.${Date.now()}-${seq}.${stamp}.json`;
+  const tsPadded = String(Date.now()).padStart(14, "0");
+  const backupName = `profile.${tsPadded}-${seq}.${stamp}.json`;
   const backupPath = path.join(paths.backupsDir, backupName);
   writeJsonSafe(backupPath, currentProfile);
 
   const existing = fs
-    .readdirSync(paths.backupsDir)
+    .readdirSync(backupsDirSafe(paths.backupsDir))
     .filter((n) => n.startsWith("profile.") && n.endsWith(".json"))
     .sort();
   while (existing.length > 30) {
@@ -108,6 +124,10 @@ export function backupProfile(paths) {
     fs.rmSync(path.join(paths.backupsDir, oldest), { force: true });
   }
   return backupPath;
+}
+
+function backupsDirSafe(dir) {
+  return fs.existsSync(dir) ? dir : ".";
 }
 
 function listBackupFiles(paths) {
@@ -159,8 +179,8 @@ function parseLegacyRulesMarkdown(markdown) {
 }
 
 function cmdStatus(paths) {
-  const hydration = hydrateProfileToLocalRules(paths, undefined, { enforceBudget: false });
-  const profile = readProfile(paths);
+  const snap = inspectHydrationState(paths);
+  const profile = snap.profile || createEmptyProfile();
   const config = readJsonSafe(paths.configPath, {});
   const obsLines = fs.existsSync(paths.obsPath)
     ? fs.readFileSync(paths.obsPath, "utf8").split(/\r?\n/).filter(Boolean).length
@@ -175,18 +195,21 @@ function cmdStatus(paths) {
   console.log(
     JSON.stringify(
       {
-        ok: true,
+        ok: snap.profileOk,
+        profileOk: snap.profileOk,
+        inSync: snap.inSync,
+        hydrationError: snap.error,
         version: "2.0.0",
         isWorkspaceScoped: paths.isWorkspaceScoped,
         pluginRoot: paths.pluginRoot,
         dataDir: paths.dataDir,
         rulesFile: paths.rulesFile,
         alwaysLocalFile: paths.alwaysLocalFile,
-        rulesBytes: hydration.totalAlwaysBytes,
-        baseTrackedBytes: hydration.baseTrackedBytes,
-        alwaysLocalBytes: hydration.alwaysLocalBytes,
+        rulesBytes: snap.totalAlwaysBytes,
+        baseTrackedBytes: snap.baseTrackedBytes,
+        alwaysLocalBytes: snap.alwaysLocalBytes,
         maxRulesBytes: MAX_RULES_BYTES,
-        withinBudget: hydration.totalAlwaysBytes <= MAX_RULES_BYTES,
+        withinBudget: snap.totalAlwaysBytes <= MAX_RULES_BYTES,
         hasConstitution: Boolean(profile.rawConstitutionMarkdown.trim()),
         alwaysRuleCount,
         scopedRuleCount,
@@ -227,62 +250,77 @@ function cmdApplyRule(paths, args) {
     process.exit(1);
   }
 
-  const profile = readProfile(paths);
-  const nextRules = profile.rules.filter(
-    (r) => r.id !== id && (!supersedes || r.id !== supersedes)
-  );
-  const entry = {
-    id,
-    trigger,
-    text,
-    supersedes: supersedes || null,
-    updatedAt: new Date().toISOString(),
-  };
-  if (trigger === "glob") {
-    entry.globs = globs || "**/*";
-  } else if (trigger === "model_decision") {
-    entry.description = description || text.split(/\r?\n/)[0].slice(0, 120);
-  }
-  nextRules.push(entry);
+  withDataLock(paths.dataDir, () => {
+    const checked = readProfileChecked(paths);
+    if (!checked.ok) {
+      console.log(
+        JSON.stringify({
+          ok: false,
+          error: checked.error,
+          hint: "Existing profile.json is corrupted; run `undo` or repair before applying new rules.",
+        })
+      );
+      process.exit(1);
+    }
 
-  const nextProfile = {
-    ...profile,
-    updatedAt: new Date().toISOString(),
-    rules: nextRules,
-  };
-
-  const preview = renderHydrationTargets(paths, nextProfile);
-  if (preview.totalAlwaysBytes > MAX_RULES_BYTES) {
-    console.log(
-      JSON.stringify({
-        ok: false,
-        error: "RULES_BUDGET_EXCEEDED",
-        bytes: preview.totalAlwaysBytes,
-        limit: MAX_RULES_BYTES,
-      })
+    const profile = checked.profile;
+    const nextRules = profile.rules.filter(
+      (r) => r.id !== id && (!supersedes || r.id !== supersedes)
     );
-    process.exit(2);
-  }
-
-  const backupFile = backupProfile(paths);
-  writeJsonSafe(paths.profilePath, nextProfile);
-  const hyd = hydrateProfileToLocalRules(paths, nextProfile, { enforceBudget: true });
-  if (!hyd.ok) {
-    console.log(JSON.stringify(hyd));
-    process.exit(1);
-  }
-  console.log(
-    JSON.stringify({
-      ok: true,
+    const entry = {
       id,
       trigger,
+      text,
       supersedes: supersedes || null,
-      bytes: hyd.totalAlwaysBytes,
-      scopedCount: hyd.scopedCount,
-      alwaysLocalFile: paths.alwaysLocalFile,
-      backupFile,
-    })
-  );
+      updatedAt: new Date().toISOString(),
+    };
+    if (trigger === "glob") {
+      entry.globs = normalizeAntigravityGlobs(globs || "**/*");
+    } else if (trigger === "model_decision") {
+      entry.description = description || text.split(/\r?\n/)[0].slice(0, 120);
+    }
+    nextRules.push(entry);
+
+    const nextProfile = {
+      ...profile,
+      updatedAt: new Date().toISOString(),
+      rules: nextRules,
+    };
+
+    const preview = renderHydrationTargets(paths, nextProfile);
+    if (preview.totalAlwaysBytes > MAX_RULES_BYTES) {
+      console.log(
+        JSON.stringify({
+          ok: false,
+          error: "RULES_BUDGET_EXCEEDED",
+          bytes: preview.totalAlwaysBytes,
+          limit: MAX_RULES_BYTES,
+        })
+      );
+      process.exit(2);
+    }
+
+    const backupFile = backupProfile(paths, profile);
+    writeJsonSafe(paths.profilePath, nextProfile);
+    const hyd = hydrateProfileToLocalRules(paths, nextProfile, { enforceBudget: true });
+    if (!hyd.ok) {
+      console.log(JSON.stringify(hyd));
+      process.exit(1);
+    }
+    console.log(
+      JSON.stringify({
+        ok: true,
+        id,
+        trigger,
+        globs: entry.globs || undefined,
+        supersedes: supersedes || null,
+        bytes: hyd.totalAlwaysBytes,
+        scopedCount: hyd.scopedCount,
+        alwaysLocalFile: paths.alwaysLocalFile,
+        backupFile,
+      })
+    );
+  });
 }
 
 function cmdRemoveRule(paths, args) {
@@ -291,18 +329,25 @@ function cmdRemoveRule(paths, args) {
     console.log(JSON.stringify({ ok: false, error: "MISSING_ID" }));
     process.exit(1);
   }
-  const profile = readProfile(paths);
-  const beforeLen = profile.rules.length;
-  const nextRules = profile.rules.filter((r) => r.id !== id);
-  if (nextRules.length === beforeLen) {
-    console.log(JSON.stringify({ ok: false, error: "RULE_NOT_FOUND", id }));
-    process.exit(1);
-  }
-  const nextProfile = { ...profile, updatedAt: new Date().toISOString(), rules: nextRules };
-  const backupFile = backupProfile(paths);
-  writeJsonSafe(paths.profilePath, nextProfile);
-  const hyd = hydrateProfileToLocalRules(paths, nextProfile, { enforceBudget: false });
-  console.log(JSON.stringify({ ok: true, removed: id, bytes: hyd.totalAlwaysBytes, backupFile }));
+  withDataLock(paths.dataDir, () => {
+    const checked = readProfileChecked(paths);
+    if (!checked.ok) {
+      console.log(JSON.stringify({ ok: false, error: checked.error }));
+      process.exit(1);
+    }
+    const profile = checked.profile;
+    const beforeLen = profile.rules.length;
+    const nextRules = profile.rules.filter((r) => r.id !== id);
+    if (nextRules.length === beforeLen) {
+      console.log(JSON.stringify({ ok: false, error: "RULE_NOT_FOUND", id }));
+      process.exit(1);
+    }
+    const nextProfile = { ...profile, updatedAt: new Date().toISOString(), rules: nextRules };
+    const backupFile = backupProfile(paths, profile);
+    writeJsonSafe(paths.profilePath, nextProfile);
+    const hyd = hydrateProfileToLocalRules(paths, nextProfile, { enforceBudget: false });
+    console.log(JSON.stringify({ ok: true, removed: id, bytes: hyd.totalAlwaysBytes, backupFile }));
+  });
 }
 
 function loadAvailablePresets(paths) {
@@ -339,61 +384,74 @@ function cmdApplyPreset(paths, args) {
     process.exit(1);
   }
 
-  const profile = readProfile(paths);
-  const incomingIds = new Set(preset.rules.map((r) => r.id));
-  const baseRules = merge ? profile.rules.filter((r) => !incomingIds.has(r.id)) : [];
-  const stamped = preset.rules.map((r) => ({
-    id: r.id,
-    trigger: r.trigger || "always_on",
-    globs: r.globs || "",
-    description: r.description || "",
-    text: r.text,
-    supersedes: null,
-    updatedAt: new Date().toISOString(),
-  }));
+  withDataLock(paths.dataDir, () => {
+    const checked = readProfileChecked(paths);
+    if (!checked.ok) {
+      console.log(JSON.stringify({ ok: false, error: checked.error }));
+      process.exit(1);
+    }
+    const profile = checked.profile;
+    const incomingIds = new Set(preset.rules.map((r) => r.id));
+    const baseRules = merge ? profile.rules.filter((r) => !incomingIds.has(r.id)) : [];
+    const stamped = preset.rules.map((r) => ({
+      id: r.id,
+      trigger: r.trigger || "always_on",
+      globs: r.trigger === "glob" ? normalizeAntigravityGlobs(r.globs || "**/*") : "",
+      description: r.description || "",
+      text: r.text,
+      supersedes: null,
+      updatedAt: new Date().toISOString(),
+    }));
 
-  const nextProfile = {
-    ...profile,
-    preset: preset.name,
-    updatedAt: new Date().toISOString(),
-    rules: [...baseRules, ...stamped],
-  };
+    const nextProfile = {
+      ...profile,
+      preset: preset.name,
+      updatedAt: new Date().toISOString(),
+      rules: [...baseRules, ...stamped],
+    };
 
-  const preview = renderHydrationTargets(paths, nextProfile);
-  if (preview.totalAlwaysBytes > MAX_RULES_BYTES) {
+    const preview = renderHydrationTargets(paths, nextProfile);
+    if (preview.totalAlwaysBytes > MAX_RULES_BYTES) {
+      console.log(
+        JSON.stringify({
+          ok: false,
+          error: "RULES_BUDGET_EXCEEDED",
+          bytes: preview.totalAlwaysBytes,
+          limit: MAX_RULES_BYTES,
+        })
+      );
+      process.exit(2);
+    }
+
+    const backupFile = backupProfile(paths, profile);
+    writeJsonSafe(paths.profilePath, nextProfile);
+    const hyd = hydrateProfileToLocalRules(paths, nextProfile, { enforceBudget: true });
+    if (!hyd.ok) {
+      console.log(JSON.stringify(hyd));
+      process.exit(1);
+    }
     console.log(
       JSON.stringify({
-        ok: false,
-        error: "RULES_BUDGET_EXCEEDED",
-        bytes: preview.totalAlwaysBytes,
-        limit: MAX_RULES_BYTES,
+        ok: true,
+        preset: preset.name,
+        appliedRules: stamped.length,
+        bytes: hyd.totalAlwaysBytes,
+        scopedCount: hyd.scopedCount,
+        backupFile,
       })
     );
-    process.exit(2);
-  }
-
-  const backupFile = backupProfile(paths);
-  writeJsonSafe(paths.profilePath, nextProfile);
-  const hyd = hydrateProfileToLocalRules(paths, nextProfile, { enforceBudget: true });
-  console.log(
-    JSON.stringify({
-      ok: true,
-      preset: preset.name,
-      appliedRules: stamped.length,
-      bytes: hyd.totalAlwaysBytes,
-      scopedCount: hyd.scopedCount,
-      backupFile,
-    })
-  );
+  });
 }
 
 function cmdHydrate(paths) {
-  const hyd = hydrateProfileToLocalRules(paths, undefined, { enforceBudget: false });
-  if (!hyd.ok) {
-    console.log(JSON.stringify(hyd));
-    process.exit(1);
-  }
-  console.log(JSON.stringify(hyd, null, 2));
+  withDataLock(paths.dataDir, () => {
+    const hyd = hydrateProfileToLocalRules(paths, undefined, { enforceBudget: false });
+    if (!hyd.ok) {
+      console.log(JSON.stringify(hyd));
+      process.exit(1);
+    }
+    console.log(JSON.stringify(hyd, null, 2));
+  });
 }
 
 function cmdBacktest(paths, args) {
@@ -407,11 +465,20 @@ function cmdBacktest(paths, args) {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-evolve-bt-"));
   const failures = [];
   let checksPassed = 0;
+  let falsePositiveCount = 0;
+  let totalNegativeChecks =
+    corpus.negative_utterances.length + corpus.negative_cmd_pairs.length;
 
   try {
     // 1. Negative utterances must produce 0 observations
     const negDir = path.join(tmpRoot, "neg");
-    const negPaths = { ...paths, dataDir: negDir, obsPath: path.join(negDir, "observations.jsonl"), seenPath: path.join(negDir, "seen.json"), pendingPath: path.join(negDir, "pending.json") };
+    const negPaths = {
+      ...paths,
+      dataDir: negDir,
+      obsPath: path.join(negDir, "observations.jsonl"),
+      seenPath: path.join(negDir, "seen.json"),
+      pendingPath: path.join(negDir, "pending.json"),
+    };
     corpus.negative_utterances.forEach((text, i) => {
       handleStop({ conversationId: `neg-${i}`, lastUserInput: text }, negPaths);
     });
@@ -419,6 +486,7 @@ function cmdBacktest(paths, args) {
       ? fs.readFileSync(negPaths.obsPath, "utf8").split(/\r?\n/).filter(Boolean)
       : [];
     if (negLines.length > 0) {
+      falsePositiveCount += negLines.length;
       failures.push({ stage: "negative_utterances", leaked: negLines.map((l) => JSON.parse(l)) });
     } else {
       checksPassed += corpus.negative_utterances.length;
@@ -428,7 +496,14 @@ function cmdBacktest(paths, args) {
     for (let g = 0; g < corpus.positive_directive_clusters.length; g += 1) {
       const group = corpus.positive_directive_clusters[g];
       const gDir = path.join(tmpRoot, `pos-dir-${g}`);
-      const gPaths = { ...paths, dataDir: gDir, obsPath: path.join(gDir, "observations.jsonl"), seenPath: path.join(gDir, "seen.json"), ignoredPath: path.join(gDir, "ignored.json"), legacyPromotedPath: path.join(gDir, "prom.json") };
+      const gPaths = {
+        ...paths,
+        dataDir: gDir,
+        obsPath: path.join(gDir, "observations.jsonl"),
+        seenPath: path.join(gDir, "seen.json"),
+        ignoredPath: path.join(gDir, "ignored.json"),
+        legacyPromotedPath: path.join(gDir, "prom.json"),
+      };
       group.inputs.forEach((inp, idx) => {
         handleStop({ conversationId: `c-${idx}`, lastUserInput: inp }, gPaths);
       });
@@ -450,7 +525,14 @@ function cmdBacktest(paths, args) {
     for (let w = 0; w < corpus.positive_workflow_clusters.length; w += 1) {
       const group = corpus.positive_workflow_clusters[w];
       const wDir = path.join(tmpRoot, `pos-wf-${w}`);
-      const wPaths = { ...paths, dataDir: wDir, obsPath: path.join(wDir, "observations.jsonl"), seenPath: path.join(wDir, "seen.json"), ignoredPath: path.join(wDir, "ignored.json"), legacyPromotedPath: path.join(wDir, "prom.json") };
+      const wPaths = {
+        ...paths,
+        dataDir: wDir,
+        obsPath: path.join(wDir, "observations.jsonl"),
+        seenPath: path.join(wDir, "seen.json"),
+        ignoredPath: path.join(wDir, "ignored.json"),
+        legacyPromotedPath: path.join(wDir, "prom.json"),
+      };
       group.inputs.forEach((inp, idx) => {
         handleStop({ conversationId: `wf-${idx}`, lastUserInput: inp }, wPaths);
       });
@@ -464,14 +546,28 @@ function cmdBacktest(paths, args) {
 
     // 4. Negative command pairs must produce 0 CLI repair records
     const negCmdDir = path.join(tmpRoot, "neg-cmd");
-    const negCmdPaths = { ...paths, dataDir: negCmdDir, obsPath: path.join(negCmdDir, "observations.jsonl"), pendingPath: path.join(negCmdDir, "pending.json") };
+    const negCmdPaths = {
+      ...paths,
+      dataDir: negCmdDir,
+      obsPath: path.join(negCmdDir, "observations.jsonl"),
+      pendingPath: path.join(negCmdDir, "pending.json"),
+    };
     corpus.negative_cmd_pairs.forEach((pair, idx) => {
       handlePostToolUse(
-        { conversationId: `nc-${idx}`, stepIdx: 1, error: "exit status 1", toolCall: { name: "run_command", args: { CommandLine: pair.failCmd } } },
+        {
+          conversationId: `nc-${idx}`,
+          stepIdx: 1,
+          error: "exit status 1",
+          toolCall: { name: "run_command", args: { CommandLine: pair.failCmd } },
+        },
         negCmdPaths
       );
       handlePostToolUse(
-        { conversationId: `nc-${idx}`, stepIdx: 2, toolCall: { name: "run_command", args: { CommandLine: pair.okCmd } } },
+        {
+          conversationId: `nc-${idx}`,
+          stepIdx: 2,
+          toolCall: { name: "run_command", args: { CommandLine: pair.okCmd } },
+        },
         negCmdPaths
       );
     });
@@ -479,6 +575,7 @@ function cmdBacktest(paths, args) {
       ? fs.readFileSync(negCmdPaths.obsPath, "utf8").split(/\r?\n/).filter(Boolean)
       : [];
     if (negCmdLines.length > 0) {
+      falsePositiveCount += negCmdLines.length;
       failures.push({ stage: "negative_cmd_pairs", leaked: negCmdLines.map((l) => JSON.parse(l)) });
     } else {
       checksPassed += corpus.negative_cmd_pairs.length;
@@ -486,19 +583,37 @@ function cmdBacktest(paths, args) {
 
     // 5. Positive command pairs must capture exact stems
     const posCmdDir = path.join(tmpRoot, "pos-cmd");
-    const posCmdPaths = { ...paths, dataDir: posCmdDir, obsPath: path.join(posCmdDir, "observations.jsonl"), pendingPath: path.join(posCmdDir, "pending.json") };
+    const posCmdPaths = {
+      ...paths,
+      dataDir: posCmdDir,
+      obsPath: path.join(posCmdDir, "observations.jsonl"),
+      pendingPath: path.join(posCmdDir, "pending.json"),
+    };
     corpus.positive_cmd_pairs.forEach((pair, idx) => {
       handlePostToolUse(
-        { conversationId: `pc-${idx}`, stepIdx: 1, error: "exit status 2", toolCall: { name: "run_command", args: { CommandLine: pair.failCmd } } },
+        {
+          conversationId: `pc-${idx}`,
+          stepIdx: 1,
+          error: "exit status 2",
+          toolCall: { name: "run_command", args: { CommandLine: pair.failCmd } },
+        },
         posCmdPaths
       );
       handlePostToolUse(
-        { conversationId: `pc-${idx}`, stepIdx: 3, toolCall: { name: "run_command", args: { CommandLine: pair.okCmd } } },
+        {
+          conversationId: `pc-${idx}`,
+          stepIdx: 3,
+          toolCall: { name: "run_command", args: { CommandLine: pair.okCmd } },
+        },
         posCmdPaths
       );
     });
     const posCmdRecords = fs.existsSync(posCmdPaths.obsPath)
-      ? fs.readFileSync(posCmdPaths.obsPath, "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l))
+      ? fs
+          .readFileSync(posCmdPaths.obsPath, "utf8")
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
       : [];
     for (const pair of corpus.positive_cmd_pairs) {
       if (!posCmdRecords.some((r) => r.stem === pair.expectedStem)) {
@@ -511,28 +626,49 @@ function cmdBacktest(paths, args) {
     // 6. Optional user/agent custom candidate regex check against negative corpus
     let patternCheck = null;
     if (customPattern) {
-      const re = new RegExp(customPattern, "i");
-      const falseHits = corpus.negative_utterances.filter(
-        (u) => LOCAL_EXCEPTION_RE.test(u) && re.test(u) && !LOCAL_EXCEPTION_RE.test(u)
-      );
+      let re = null;
+      try {
+        re = new RegExp(customPattern, "i");
+      } catch (err) {
+        console.log(
+          JSON.stringify({
+            ok: false,
+            error: "INVALID_REGEX_PATTERN",
+            pattern: customPattern,
+            message: String(err?.message || err),
+          })
+        );
+        process.exit(1);
+      }
+      totalNegativeChecks += corpus.negative_utterances.length;
       const rawHitsOnNegatives = corpus.negative_utterances.filter((u) => re.test(u));
+      const exceptionCollisionHits = rawHitsOnNegatives.filter((u) => LOCAL_EXCEPTION_RE.test(u));
+      const nonExceptionNegativeHits = rawHitsOnNegatives.filter((u) => !LOCAL_EXCEPTION_RE.test(u));
       patternCheck = {
         pattern: customPattern,
         matchedNegativeSamples: rawHitsOnNegatives,
-        unfilteredExceptionLeaks: falseHits.length,
+        exceptionCollisions: exceptionCollisionHits.length,
+        nonExceptionNegativeLeaks: nonExceptionNegativeHits.length,
       };
       if (rawHitsOnNegatives.length > 0) {
+        falsePositiveCount += rawHitsOnNegatives.length;
         failures.push({ stage: "custom_pattern_negative_collision", hits: rawHitsOnNegatives });
+      } else {
+        checksPassed += corpus.negative_utterances.length;
       }
     }
 
     const ok = failures.length === 0;
+    const falsePositiveRate = Number(
+      (falsePositiveCount / Math.max(1, totalNegativeChecks)).toFixed(4)
+    );
     console.log(
       JSON.stringify(
         {
           ok,
-          falsePositives: failures.length,
-          falsePositiveRate: 0,
+          falsePositives: falsePositiveCount,
+          falsePositiveRate,
+          totalNegativeChecks,
           checksPassed,
           patternCheck,
           failures,
@@ -548,8 +684,8 @@ function cmdBacktest(paths, args) {
 }
 
 function cmdDashboardData(paths) {
-  const hydration = hydrateProfileToLocalRules(paths, undefined, { enforceBudget: false });
-  const profile = readProfile(paths);
+  const snap = inspectHydrationState(paths);
+  const profile = snap.profile || createEmptyProfile();
   const config = readJsonSafe(paths.configPath, {});
   const candidates = aggregateCandidates(paths);
   const backups = listBackupFiles(paths).slice(-10).reverse();
@@ -557,15 +693,18 @@ function cmdDashboardData(paths) {
   console.log(
     JSON.stringify(
       {
-        ok: true,
+        ok: snap.profileOk,
+        profileOk: snap.profileOk,
+        inSync: snap.inSync,
+        hydrationError: snap.error,
         generatedAt: new Date().toISOString(),
         budget: {
-          usedBytes: hydration.totalAlwaysBytes,
+          usedBytes: snap.totalAlwaysBytes,
           maxBytes: MAX_RULES_BYTES,
-          percentUsed: Number(((hydration.totalAlwaysBytes / MAX_RULES_BYTES) * 100).toFixed(1)),
-          withinBudget: hydration.totalAlwaysBytes <= MAX_RULES_BYTES,
-          baseTrackedBytes: hydration.baseTrackedBytes,
-          alwaysLocalBytes: hydration.alwaysLocalBytes,
+          percentUsed: Number(((snap.totalAlwaysBytes / MAX_RULES_BYTES) * 100).toFixed(1)),
+          withinBudget: snap.totalAlwaysBytes <= MAX_RULES_BYTES,
+          baseTrackedBytes: snap.baseTrackedBytes,
+          alwaysLocalBytes: snap.alwaysLocalBytes,
         },
         profileSummary: {
           preset: profile.preset,
@@ -588,25 +727,32 @@ function cmdDashboardData(paths) {
 }
 
 function cmdUndo(paths) {
-  const files = listBackupFiles(paths);
-  if (files.length === 0) {
-    console.log(JSON.stringify({ ok: false, error: "NO_BACKUPS_FOUND" }));
-    process.exit(1);
-  }
-  const latest = files[files.length - 1];
-  const latestPath = path.join(paths.backupsDir, latest);
-  const restoredProfile = readJsonSafe(latestPath, createEmptyProfile());
-  writeJsonSafe(paths.profilePath, restoredProfile);
-  const hyd = hydrateProfileToLocalRules(paths, restoredProfile, { enforceBudget: false });
-  fs.rmSync(latestPath, { force: true });
-  console.log(
-    JSON.stringify({
-      ok: true,
-      restoredFrom: latest,
-      bytes: hyd.totalAlwaysBytes,
-      scopedCount: hyd.scopedCount,
-    })
-  );
+  withDataLock(paths.dataDir, () => {
+    const files = listBackupFiles(paths);
+    if (files.length === 0) {
+      console.log(JSON.stringify({ ok: false, error: "NO_BACKUPS_FOUND" }));
+      process.exit(1);
+    }
+    const latest = files[files.length - 1];
+    const latestPath = path.join(paths.backupsDir, latest);
+    const restoredProfile = readJsonSafe(latestPath, null);
+    if (!restoredProfile || typeof restoredProfile !== "object") {
+      console.log(JSON.stringify({ ok: false, error: "CORRUPT_BACKUP_FILE", file: latest }));
+      process.exit(1);
+    }
+    writeJsonSafe(paths.profilePath, restoredProfile);
+    const hyd = hydrateProfileToLocalRules(paths, restoredProfile, { enforceBudget: false });
+    fs.rmSync(latestPath, { force: true });
+    console.log(
+      JSON.stringify({
+        ok: hyd.ok,
+        restoredFrom: latest,
+        bytes: hyd.totalAlwaysBytes,
+        scopedCount: hyd.scopedCount,
+      })
+    );
+    if (!hyd.ok) process.exit(1);
+  });
 }
 
 function cmdMarkKey(paths, key, mode) {
@@ -614,13 +760,15 @@ function cmdMarkKey(paths, key, mode) {
     console.log(JSON.stringify({ ok: false, error: "MISSING_KEY" }));
     process.exit(1);
   }
-  const merged = Array.from(readMarkedKeys(paths));
-  if (!merged.includes(key)) merged.push(key);
-  writeJsonSafe(paths.ignoredPath, merged);
-  if (fs.existsSync(paths.notifyStatePath)) {
-    fs.rmSync(paths.notifyStatePath, { force: true });
-  }
-  console.log(JSON.stringify({ ok: true, mode, key, totalMarked: merged.length }));
+  withDataLock(paths.dataDir, () => {
+    const merged = Array.from(readMarkedKeys(paths));
+    if (!merged.includes(key)) merged.push(key);
+    writeJsonSafe(paths.ignoredPath, merged);
+    if (fs.existsSync(paths.notifyStatePath)) {
+      fs.rmSync(paths.notifyStatePath, { force: true });
+    }
+    console.log(JSON.stringify({ ok: true, mode, key, totalMarked: merged.length }));
+  });
 }
 
 function sanitizeProfileForExport(profile) {
@@ -644,7 +792,12 @@ function cmdExport(paths, args) {
     console.log(JSON.stringify({ ok: false, error: "MISSING_OUT_PATH" }));
     process.exit(1);
   }
-  const profile = readProfile(paths);
+  const checked = readProfileChecked(paths);
+  if (!checked.ok) {
+    console.log(JSON.stringify({ ok: false, error: checked.error }));
+    process.exit(1);
+  }
+  const profile = checked.profile;
   const bundle = {
     schema: 2,
     exportedAt: new Date().toISOString(),
@@ -679,62 +832,86 @@ function cmdImport(paths, args) {
     process.exit(1);
   }
   const absIn = path.resolve(inFile);
-  const bundle = JSON.parse(fs.readFileSync(absIn, "utf8"));
-
-  let nextProfile = readProfile(paths);
-  if (bundle.profile && typeof bundle.profile === "object") {
-    nextProfile = {
-      schema: 2,
-      updatedAt: new Date().toISOString(),
-      preset: bundle.profile.preset || null,
-      rawConstitutionMarkdown: String(bundle.profile.rawConstitutionMarkdown || ""),
-      rules: Array.isArray(bundle.profile.rules) ? bundle.profile.rules : [],
-    };
-  } else if (typeof bundle.rulesContent === "string") {
-    nextProfile = {
-      schema: 2,
-      updatedAt: new Date().toISOString(),
-      preset: null,
-      rawConstitutionMarkdown: "",
-      rules: parseLegacyRulesMarkdown(bundle.rulesContent),
-    };
+  let bundle = null;
+  try {
+    bundle = JSON.parse(fs.readFileSync(absIn, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    console.log(JSON.stringify({ ok: false, error: "INVALID_BUNDLE_JSON", file: absIn }));
+    process.exit(1);
+  }
+  if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) {
+    console.log(JSON.stringify({ ok: false, error: "INVALID_BUNDLE_SCHEMA", file: absIn }));
+    process.exit(1);
   }
 
-  const preview = renderHydrationTargets(paths, nextProfile);
-  if (preview.totalAlwaysBytes > MAX_RULES_BYTES) {
+  withDataLock(paths.dataDir, () => {
+    const currentChecked = readProfileChecked(paths);
+    let nextProfile = currentChecked.ok ? currentChecked.profile : createEmptyProfile();
+    if (bundle.profile && typeof bundle.profile === "object") {
+      const normalizedRules = Array.isArray(bundle.profile.rules)
+        ? bundle.profile.rules.map((r) =>
+            r && r.trigger === "glob"
+              ? { ...r, globs: normalizeAntigravityGlobs(r.globs || "**/*") }
+              : r
+          )
+        : [];
+      nextProfile = {
+        schema: 2,
+        updatedAt: new Date().toISOString(),
+        preset: bundle.profile.preset || null,
+        rawConstitutionMarkdown: String(bundle.profile.rawConstitutionMarkdown || ""),
+        rules: normalizedRules,
+      };
+    } else if (typeof bundle.rulesContent === "string") {
+      nextProfile = {
+        schema: 2,
+        updatedAt: new Date().toISOString(),
+        preset: null,
+        rawConstitutionMarkdown: "",
+        rules: parseLegacyRulesMarkdown(bundle.rulesContent),
+      };
+    }
+
+    const preview = renderHydrationTargets(paths, nextProfile);
+    if (preview.totalAlwaysBytes > MAX_RULES_BYTES) {
+      console.log(
+        JSON.stringify({
+          ok: false,
+          error: "IMPORT_RULES_EXCEED_BUDGET",
+          bytes: preview.totalAlwaysBytes,
+          limit: MAX_RULES_BYTES,
+        })
+      );
+      process.exit(2);
+    }
+
+    if (currentChecked.ok) backupProfile(paths, currentChecked.profile);
+    writeJsonSafe(paths.profilePath, nextProfile);
+    const hyd = hydrateProfileToLocalRules(paths, nextProfile, { enforceBudget: true });
+    if (!hyd.ok) {
+      console.log(JSON.stringify(hyd));
+      process.exit(1);
+    }
+
+    if (Array.isArray(bundle.ignoredOrPromoted)) {
+      const merged = Array.from(new Set([...readMarkedKeys(paths), ...bundle.ignoredOrPromoted]));
+      writeJsonSafe(paths.ignoredPath, merged);
+    }
+    if (Array.isArray(bundle.observations) && bundle.observations.length > 0) {
+      fs.mkdirSync(path.dirname(paths.obsPath), { recursive: true });
+      const sanitizedLines = bundle.observations.map((l) => redactSecrets(String(l)));
+      fs.appendFileSync(paths.obsPath, sanitizedLines.join("\n") + "\n", "utf8");
+    }
+
     console.log(
       JSON.stringify({
-        ok: false,
-        error: "IMPORT_RULES_EXCEED_BUDGET",
-        bytes: preview.totalAlwaysBytes,
-        limit: MAX_RULES_BYTES,
+        ok: true,
+        importedFrom: absIn,
+        bytes: hyd.totalAlwaysBytes,
+        scopedCount: hyd.scopedCount,
       })
     );
-    process.exit(2);
-  }
-
-  backupProfile(paths);
-  writeJsonSafe(paths.profilePath, nextProfile);
-  const hyd = hydrateProfileToLocalRules(paths, nextProfile, { enforceBudget: true });
-
-  if (Array.isArray(bundle.ignoredOrPromoted)) {
-    const merged = Array.from(new Set([...readMarkedKeys(paths), ...bundle.ignoredOrPromoted]));
-    writeJsonSafe(paths.ignoredPath, merged);
-  }
-  if (Array.isArray(bundle.observations) && bundle.observations.length > 0) {
-    fs.mkdirSync(path.dirname(paths.obsPath), { recursive: true });
-    const sanitizedLines = bundle.observations.map((l) => redactSecrets(String(l)));
-    fs.appendFileSync(paths.obsPath, sanitizedLines.join("\n") + "\n", "utf8");
-  }
-
-  console.log(
-    JSON.stringify({
-      ok: true,
-      importedFrom: absIn,
-      bytes: hyd.totalAlwaysBytes,
-      scopedCount: hyd.scopedCount,
-    })
-  );
+  });
 }
 
 function cmdReset(paths, args) {
@@ -742,22 +919,25 @@ function cmdReset(paths, args) {
     console.log(JSON.stringify({ ok: false, error: "CONFIRM_REQUIRED", hint: "Pass --confirm to reset" }));
     process.exit(1);
   }
-  backupProfile(paths);
-  const empty = createEmptyProfile();
-  writeJsonSafe(paths.profilePath, empty);
-  hydrateProfileToLocalRules(paths, empty, { enforceBudget: false });
+  withDataLock(paths.dataDir, () => {
+    const checked = readProfileChecked(paths);
+    if (checked.ok) backupProfile(paths, checked.profile);
+    const empty = createEmptyProfile();
+    writeJsonSafe(paths.profilePath, empty);
+    hydrateProfileToLocalRules(paths, empty, { enforceBudget: false });
 
-  for (const f of [
-    paths.obsPath,
-    paths.pendingPath,
-    paths.seenPath,
-    paths.ignoredPath,
-    paths.legacyPromotedPath,
-    paths.notifyStatePath,
-  ]) {
-    if (fs.existsSync(f)) fs.rmSync(f, { force: true });
-  }
-  console.log(JSON.stringify({ ok: true, reset: "blank-slate" }));
+    for (const f of [
+      paths.obsPath,
+      paths.pendingPath,
+      paths.seenPath,
+      paths.ignoredPath,
+      paths.legacyPromotedPath,
+      paths.notifyStatePath,
+    ]) {
+      if (fs.existsSync(f)) fs.rmSync(f, { force: true });
+    }
+    console.log(JSON.stringify({ ok: true, reset: "blank-slate" }));
+  });
 }
 
 function cmdDoctor(paths, args) {
@@ -783,31 +963,32 @@ function cmdDoctor(paths, args) {
   let cachedNodePath = null;
   try {
     fs.mkdirSync(paths.dataDir, { recursive: true });
-    const probe = path.join(paths.dataDir, `.doctor-${process.pid}`);
+    const probe = path.join(paths.dataDir, `.doctor-${process.pid}-${Date.now()}`);
     fs.writeFileSync(probe, "1", "utf8");
     fs.rmSync(probe, { force: true });
     dataDirWritable = true;
     if (cacheNode) {
-      fs.writeFileSync(paths.nodePathFile, process.execPath.trim(), "utf8");
+      writeFileAtomicSync(paths.nodePathFile, process.execPath.trim());
     }
     if (fs.existsSync(paths.nodePathFile)) {
-      cachedNodePath = fs.readFileSync(paths.nodePathFile, "utf8").trim();
+      cachedNodePath = fs.readFileSync(paths.nodePathFile, "utf8").replace(/^\uFEFF/, "").trim();
     }
   } catch {
     dataDirWritable = false;
   }
 
-  const hyd = hydrateProfileToLocalRules(paths, undefined, { enforceBudget: false });
-  const rulesBytes = hyd.totalAlwaysBytes;
+  const snap = inspectHydrationState(paths);
+  const rulesBytes = snap.totalAlwaysBytes;
 
   const healthy =
     nodeOk &&
+    snap.profileOk &&
     Boolean(pluginJson) &&
     Boolean(hooksJson) &&
     launchersOk &&
     rulesBytes <= MAX_RULES_BYTES &&
     skillDescBytes > 0 &&
-    skillDescBytes <= 140 &&
+    skillDescBytes <= 130 &&
     dataDirWritable;
 
   console.log(
@@ -817,6 +998,9 @@ function cmdDoctor(paths, args) {
         version: pluginJson?.version || "2.0.0",
         nodeVersion,
         nodeOk,
+        profileOk: snap.profileOk,
+        inSync: snap.inSync,
+        hydrationError: snap.error,
         execPath: process.execPath,
         cachedNodePath,
         launchersOk,

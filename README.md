@@ -52,7 +52,7 @@ node "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve\scripts\evolve_cli
 ### Verify Installation
 
 ```bash
-npm test          # 22-item functional, contract & red-team regression suite
+npm test          # 30-item functional, contract, concurrency & red-team regression suite
 npm run backtest  # Negative/positive benchmark corpus check (0% false positive rate)
 npm run doctor    # Runtime health & budget verification
 ```

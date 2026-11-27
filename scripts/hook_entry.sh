@@ -20,7 +20,13 @@ NODE_BIN=""
 if [ -f "$DATA_DIR/node_path.txt" ]; then
   IFS= read -r CACHED_NODE < "$DATA_DIR/node_path.txt" || true
   CR=$(printf '\r')
+  BOM=$(printf '\357\273\277')
+  CACHED_NODE=${CACHED_NODE#"$BOM"}
   CACHED_NODE=${CACHED_NODE%"$CR"}
+  CACHED_NODE=${CACHED_NODE#\"}
+  CACHED_NODE=${CACHED_NODE%\"}
+  CACHED_NODE=${CACHED_NODE#\'}
+  CACHED_NODE=${CACHED_NODE%\'}
   if [ -n "$CACHED_NODE" ] && [ -x "$CACHED_NODE" ]; then
     NODE_BIN="$CACHED_NODE"
   fi
@@ -58,7 +64,15 @@ fi
 
 if [ -n "$NODE_BIN" ]; then
   cd "$ROOT_DIR" || exit 0
-  exec "$NODE_BIN" "$SCRIPT_DIR/run_hook.mjs" "$@"
+  HOOK_JS="$SCRIPT_DIR/run_hook.mjs"
+  case "$NODE_BIN" in
+    *.exe|*.EXE)
+      if command -v cygpath >/dev/null 2>&1; then
+        HOOK_JS=$(cygpath -m "$HOOK_JS")
+      fi
+      ;;
+  esac
+  exec "$NODE_BIN" "$HOOK_JS" "$@"
 fi
 
 for ARG in "$@"; do

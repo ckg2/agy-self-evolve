@@ -4,7 +4,7 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "cd scripts && sh hook_entry.sh --event SessionStart",
+        "command": "cd ./scripts && sh hook_entry.sh --event SessionStart",
         "timeout": 5
       }
     ],
@@ -14,7 +14,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd scripts && sh hook_entry.sh --event PostToolUse",
+            "command": "cd ./scripts && sh hook_entry.sh --event PostToolUse",
             "timeout": 5
           }
         ]
@@ -23,7 +23,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "cd scripts && sh hook_entry.sh --event Stop",
+        "command": "cd ./scripts && sh hook_entry.sh --event Stop",
         "timeout": 5
       }
     ]

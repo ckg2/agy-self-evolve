@@ -1,13 +1,19 @@
 #!/usr/bin/env node
 /**
- * 22-item cross-platform functional, host-contract, and red-team regression suite for agy-self-evolve v2.0.
+ * 30-item cross-platform functional, host-contract, concurrency, and red-team regression suite for agy-self-evolve v2.0.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  extractBinaryStem,
+  containsSecretValue,
+  hydrateProfileToLocalRules,
+  getPaths,
+} from "../scripts/run_hook.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const NODE_EXE = process.execPath;
@@ -42,6 +48,23 @@ function runCli(args, extraEnv = {}, allowFail = false, cwd = REPO_ROOT) {
   return res;
 }
 
+function runAsyncProc(script, args, env, stdinStr = "") {
+  return new Promise((resolve) => {
+    const child = spawn(NODE_EXE, [script, ...args], { env });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => {
+      out += d;
+    });
+    child.stderr.on("data", (d) => {
+      err += d;
+    });
+    if (stdinStr) child.stdin.write(stdinStr);
+    child.stdin.end();
+    child.on("close", (code) => resolve({ code, out, err }));
+  });
+}
+
 function walkFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === ".git" || entry.name === "node_modules") continue;
@@ -62,7 +85,20 @@ function readObs(dataDir) {
     .map((l) => JSON.parse(l));
 }
 
-function main() {
+function findPosixSh() {
+  if (process.platform !== "win32") return "sh";
+  const whereGit = spawnSync("where.exe", ["git"], { encoding: "utf8" });
+  if (whereGit.status === 0) {
+    const gitExe = whereGit.stdout.trim().split(/\r?\n/)[0];
+    if (gitExe) {
+      const candidate = path.resolve(path.dirname(gitExe), "..", "bin", "sh.exe");
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return "";
+}
+
+async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-oss-v2-test-"));
   try {
     const dataDir = path.join(tmpDir, "data");
@@ -77,7 +113,7 @@ function main() {
       AGY_EVOLVE_RULES_DIR: rulesDir,
     };
 
-    // T1: Bilingual durable preference capture + local exception filtering
+    // T01: Bilingual durable preference capture + local exception filtering
     const rStopEn = runHook(
       "Stop",
       {
@@ -102,7 +138,7 @@ function main() {
     assert.equal(obsT1.some((r) => r.sample.includes("先不要写注释")), false);
     console.log("[PASS] T01 Bilingual rule capture & local exception filtering");
 
-    // T2 (O1 Regression): Slash commands (/evolve, /boost /evolve) never self-trigger observations
+    // T02 (O1 Regression): Slash commands (/evolve, /boost /evolve) never self-trigger observations
     const countBeforeSlash = readObs(dataDir).length;
     runHook(
       "Stop",
@@ -123,7 +159,7 @@ function main() {
     assert.equal(readObs(dataDir).length, countBeforeSlash, "T02 failed: slash command self-logged");
     console.log("[PASS] T02 (O1) Slash command self-trigger immunity");
 
-    // T3 (O2-a Regression): Relative paths across distinct top-level folders merge into 1 workflow motif
+    // T03 (O2-a Regression): Relative paths across distinct top-level folders merge into 1 workflow motif
     const motifPrompts = [
       { id: "m-1", text: "Please inspect CSS layout for src/app.tsx and verify zero console errors" },
       { id: "m-2", text: "Can you inspect CSS layout for pages/home.tsx and verify zero console errors" },
@@ -140,7 +176,7 @@ function main() {
     assert.equal(candMotif[0].conversations, 3);
     console.log("[PASS] T03 (O2-a) Cross-folder relative path normalization & motif clustering");
 
-    // T4 (O2-b Regression): Quoted encyclopedic / chitchat queries do NOT merge into workflows
+    // T04 (O2-b Regression): Quoted encyclopedic / chitchat queries do NOT merge into workflows
     const countBeforeChat = readObs(dataDir).length;
     for (const [idx, topic] of ["Roman Empire", "Quantum Physics", "Renaissance Art"].entries()) {
       runHook(
@@ -152,7 +188,7 @@ function main() {
     assert.equal(readObs(dataDir).length, countBeforeChat, "T04 failed: chitchat flooded ledger");
     console.log("[PASS] T04 (O2-b) Action-verb gate blocks chitchat / trivia flooding");
 
-    // T5 (O3-a/c Regression): Synonym preference paraphrasing merges into 1 key; lead-in fragment dropped
+    // T05 (O3-a/c Regression): Synonym preference paraphrasing merges into 1 key; lead-in fragment dropped
     runHook(
       "Stop",
       {
@@ -181,7 +217,7 @@ function main() {
     );
     console.log("[PASS] T05 (O3-a/c) Slot-polarity synonym clustering & empty lead-in suppression");
 
-    // T6 (O3-b Regression): Direct negative corrections ("Don't use emojis...") captured & merged
+    // T06 (O3-b Regression): Direct negative corrections ("Don't use emojis...") captured & merged
     const emojiInputs = [
       { id: "em-1", text: "Don't use emojis in responses, give direct answers." },
       { id: "em-2", text: "Never use emoji in answers" },
@@ -196,7 +232,7 @@ function main() {
     assert.ok(emojiCand && emojiCand.mature, "T06 failed: direct emoji correction did not mature");
     console.log("[PASS] T06 (O3-b) Direct negative correction recall & singularized clustering");
 
-    // T7: Chinese ASR homophone normalization & multi-operator methodology motif
+    // T07: Chinese ASR homophone normalization & multi-operator methodology motif
     runHook(
       "Stop",
       {
@@ -209,7 +245,7 @@ function main() {
     assert.ok(asrObs && asrObs.key.includes("first-principles") && asrObs.key.includes("jev"));
     console.log("[PASS] T07 Bilingual methodology operator & ASR homophone normalization");
 
-    // T8 (O4 Regression): Bare env var names allowed; real secrets (AIzaSy / sk- / Bearer / assignment) blocked
+    // T08 (O4 Regression): Bare env var names allowed; real secrets (AIzaSy / sk- / Bearer / assignment) blocked
     const fakeGoogleKey = ["AIzaSyD1234567890", "abcdefghijklmnopqrstuv"].join("");
     const fakeSkKey = ["sk-proj-1234567890", "abcdefghij"].join("");
     runHook(
@@ -234,7 +270,10 @@ function main() {
         conversationId: "sec-cmd",
         stepIdx: 1,
         error: "exit 1",
-        toolCall: { name: "run_command", args: { CommandLine: `curl -H "x-api-key: ${fakeGoogleKey}" https://a.test` } },
+        toolCall: {
+          name: "run_command",
+          args: { CommandLine: `curl -H "x-api-key: ${fakeGoogleKey}" https://a.test` },
+        },
       },
       env
     );
@@ -243,7 +282,10 @@ function main() {
       {
         conversationId: "sec-cmd",
         stepIdx: 2,
-        toolCall: { name: "run_command", args: { CommandLine: `curl -s -H "Authorization: Bearer ${fakeSkKey}" https://a.test` } },
+        toolCall: {
+          name: "run_command",
+          args: { CommandLine: `curl -s -H "Authorization: Bearer ${fakeSkKey}" https://a.test` },
+        },
       },
       env
     );
@@ -253,8 +295,7 @@ function main() {
     assert.equal(rawLedgerText.includes(fakeSkKey), false, "T08 failed: sk- token leaked");
     console.log("[PASS] T08 (O4) Bare env-var preservation & live credential redaction");
 
-    // T9 (O7-a/b Regression): PostToolUse PowerShell `&`, `git push -> git status`, TDD loop vs true repair
-    // 9a: PowerShell `&` with different binaries must NOT collide
+    // T09 (O7-a/b Regression): PostToolUse PowerShell `&`, `git push -> git status`, TDD loop vs true repair
     runHook(
       "PostToolUse",
       {
@@ -274,7 +315,6 @@ function main() {
       },
       env
     );
-    // 9b: git push failure -> git status (must NOT pair) -> git push --set-upstream (MUST pair!)
     runHook(
       "PostToolUse",
       {
@@ -432,9 +472,12 @@ function main() {
     const btPass = JSON.parse(runCli(["backtest"], env).stdout);
     assert.equal(btPass.ok, true);
     assert.equal(btPass.falsePositives, 0);
+    assert.equal(btPass.falsePositiveRate, 0);
     const btFail = runCli(["backtest", "--pattern", "skip running unit tests"], env, true);
     assert.equal(btFail.status, 1, "T15 failed: colliding pattern must fail backtest");
-    console.log("[PASS] T15 (O7-d) CLI backtest runner (0% false positives + bad pattern rejection)");
+    const btFailJson = JSON.parse(btFail.stdout);
+    assert.ok(btFailJson.falsePositives >= 1 && btFailJson.falsePositiveRate > 0, "T15 failed: falsePositiveRate remained 0 on failure!");
+    console.log("[PASS] T15 (O7-d) CLI backtest runner (0% false positives + live non-zero FPR on bad regex)");
 
     // T16 (O6 Regression): Invoking CLI via absolute path from an arbitrary external workspace CWD
     const externalWorkspaceCwd = fs.mkdtempSync(path.join(os.tmpdir(), "ext-user-project-"));
@@ -482,7 +525,6 @@ function main() {
       true
     );
 
-    // Also verify v1 legacy bundle import compatibility
     const bundleV1 = path.join(tmpDir, "v1.export.json");
     fs.writeFileSync(
       bundleV1,
@@ -523,7 +565,6 @@ function main() {
     const shellExe = process.platform === "win32" ? "cmd.exe" : "sh";
     const shellArgs = (cmd) => (process.platform === "win32" ? ["/c", cmd] : ["-c", cmd]);
 
-    // 20a: Live hook launcher execution with cached node_path.txt
     const launcherDataDir = path.join(tmpDir, "launcher-data");
     fs.mkdirSync(launcherDataDir, { recursive: true });
     fs.writeFileSync(path.join(launcherDataDir, "node_path.txt"), NODE_EXE, "utf8");
@@ -541,7 +582,6 @@ function main() {
     assert.deepEqual(JSON.parse(liveShellRes.stdout.trim()), { decision: "stop" });
     assert.equal(readObs(launcherDataDir).length, 1);
 
-    // 20b: Missing-Node simulation must still output valid JSON (never empty stdout!)
     const emptyDataDir = path.join(tmpDir, "no-node-data");
     fs.mkdirSync(emptyDataDir, { recursive: true });
     const minimalPath =
@@ -581,7 +621,12 @@ function main() {
     assert.deepEqual(JSON.parse(noNodeStart.stdout.trim()), {});
     console.log("[PASS] T20 Cross-platform launcher & missing-Node valid JSON contract fallback");
 
-    // T21: install.mjs lossless upgrade from legacy personal installation (constitution + scoped rule + dirty obs)
+    // T21: install.mjs lossless upgrade from legacy personal installation + missing flag guard
+    const badInstallFlag = spawnSync(NODE_EXE, [INSTALL_SCRIPT, "--target", "--dry-run"], {
+      encoding: "utf8",
+    });
+    assert.equal(badInstallFlag.status, 1, "T21 failed: install.mjs swallowed --dry-run as --target");
+
     const mockOldPlugin = path.join(tmpDir, "legacy-plugin");
     const mockOldData = path.join(tmpDir, "legacy-data");
     fs.mkdirSync(path.join(mockOldPlugin, "rules"), { recursive: true });
@@ -620,7 +665,9 @@ function main() {
     assert.equal(upgJson.cleanedSelfTriggers, 1);
     assert.equal(fs.existsSync(path.join(mockOldPlugin, "scripts", "observe_hook.mjs")), false);
     assert.equal(
-      fs.readFileSync(path.join(mockOldPlugin, "rules", "evolved-always.local.md"), "utf8").includes("Custom Core Constitution"),
+      fs
+        .readFileSync(path.join(mockOldPlugin, "rules", "evolved-always.local.md"), "utf8")
+        .includes("Custom Core Constitution"),
       true
     );
     assert.equal(
@@ -651,9 +698,6 @@ function main() {
     );
     const allFiles = walkFiles(REPO_ROOT);
     for (const file of allFiles) {
-      if (path.resolve(file) === path.resolve(fileURLToPath(import.meta.url))) {
-        // Check selftest itself except the intentional minimalPath Windows System32 string? Wait: scan selftest too!
-      }
       const content = fs.readFileSync(file, "utf8");
       const lower = content.toLowerCase();
       for (const tok of forbiddenTokens) {
@@ -680,9 +724,222 @@ function main() {
 
     runCli(["apply-rule", "--id", "A_数据库", "--trigger", "glob", "--globs", "**/*.sql", "--text", "SQL rule 1"], env);
     runCli(["apply-rule", "--id", "A_前端", "--trigger", "glob", "--globs", "**/*.tsx", "--text", "UI rule 2"], env);
-    const localScopedFiles = fs.readdirSync(rulesDir).filter((f) => f.startsWith("evolved-a_") && f.endsWith(".local.md"));
+    const localScopedFiles = fs
+      .readdirSync(rulesDir)
+      .filter((f) => f.startsWith("evolved-a_") && f.endsWith(".local.md"));
     assert.equal(localScopedFiles.length, 2, "T23 failed: Unicode rule IDs collided on filename!");
     console.log("[PASS] T23 Adversarial edge cases (malformed JSON, missing flag value, Unicode ID collision)");
+
+    // T24: POSIX CDPATH stdout immunity & Windows quoted/parens/BOM node_path.txt launcher resilience
+    const posixSh = findPosixSh();
+    if (posixSh) {
+      const cdpathData = path.join(tmpDir, "cdpath-data");
+      const cdpathRes = spawnSync(posixSh, ["-c", stopHookCmd], {
+        cwd: REPO_ROOT,
+        input: "{}",
+        encoding: "utf8",
+        env: { ...process.env, CDPATH: ".:/tmp", AGY_EVOLVE_DATA_DIR: cdpathData },
+      });
+      assert.equal(cdpathRes.status, 0);
+      assert.deepEqual(
+        JSON.parse(cdpathRes.stdout.trim()),
+        { decision: "stop" },
+        "T24 failed: POSIX CDPATH polluted hook stdout!"
+      );
+    }
+    if (process.platform === "win32") {
+      const parensDir = path.join(tmpDir, "Program Files (x86)", "nodejs");
+      fs.mkdirSync(parensDir, { recursive: true });
+      const copiedNode = path.join(parensDir, "node.exe");
+      fs.copyFileSync(NODE_EXE, copiedNode);
+      const qDataDir = path.join(tmpDir, "quoted-parens-data");
+      fs.mkdirSync(qDataDir, { recursive: true });
+      fs.writeFileSync(path.join(qDataDir, "node_path.txt"), `\uFEFF"${copiedNode}"\r\n`, "utf8");
+      const qRes = spawnSync("cmd.exe", ["/c", stopHookCmd], {
+        cwd: REPO_ROOT,
+        input: JSON.stringify({ conversationId: "qp-1", lastUserInput: "From now on always use vitest over jest" }),
+        encoding: "utf8",
+        env: {
+          PATH: minimalPath,
+          PATHEXT: ".COM;.EXE;.BAT;.CMD",
+          USERPROFILE: tmpDir,
+          AGY_EVOLVE_DATA_DIR: qDataDir,
+          AGY_EVOLVE_DISABLE_SYS_NODE_PROBE: "1",
+        },
+      });
+      assert.equal(qRes.status, 0, `T24 Windows quoted/parens node_path failed: ${qRes.stderr}`);
+      assert.deepEqual(JSON.parse(qRes.stdout.trim()), { decision: "stop" });
+      assert.equal(readObs(qDataDir).length, 1);
+    }
+    console.log("[PASS] T24 POSIX CDPATH stdout immunity & Windows quoted/(x86)/BOM node_path resilience");
+
+    // T25: Cross-clause temporary exception shadow, brace-glob comma safety & mid-sentence /plugin route preservation
+    const t25Data = path.join(tmpDir, "t25-data");
+    const t25Env = { ...env, AGY_EVOLVE_DATA_DIR: t25Data };
+    runHook("Stop", { conversationId: "ex-1", lastUserInput: "For now, don't use emojis in debug logs" }, t25Env);
+    runHook("Stop", { conversationId: "ex-2", lastUserInput: "Just this once, always return mock data" }, t25Env);
+    runHook("Stop", { conversationId: "ex-3", lastUserInput: "这次先这样，不要用缓存" }, t25Env);
+    assert.equal(readObs(t25Data).length, 0, "T25 failed: comma-separated temporary exception leaked into ledger!");
+
+    runHook("Stop", { conversationId: "br-1", lastUserInput: "From now on always lint *.{ts,tsx} files" }, t25Env);
+    runHook(
+      "Stop",
+      { conversationId: "rt-1", lastUserInput: "Please inspect API route /plugin/health and verify zero errors" },
+      t25Env
+    );
+    runHook(
+      "Stop",
+      {
+        conversationId: "compound-1",
+        lastUserInput: "这个一次性测试脚本先不要写注释，从第一行原理出发进行苏格拉底式提问最后对抗式审查启动 j e v 判断",
+      },
+      t25Env
+    );
+    const obsT25 = readObs(t25Data);
+    assert.equal(obsT25.some((r) => r.sample === "From now on always lint *.{ts,tsx} files"), true, "T25 brace glob split!");
+    assert.equal(obsT25.some((r) => r.kind === "workflow_motif" && r.sample.includes("/plugin/health")), true, "T25 mid-sentence /plugin route dropped!");
+    assert.equal(obsT25.some((r) => r.key?.startsWith("motif:method:")), true, "T25 self-contained exception swallowed subsequent workflow clause!");
+    console.log("[PASS] T25 Cross-clause exception shadow, {ts,tsx} brace safety & /plugin route preservation");
+
+    // T26: Complex shell stem extraction (cd chains, Set-Location, npm run <script>, npx <pkg>, quoted env vars)
+    assert.equal(extractBinaryStem("cd frontend && npm run build"), "npm:run:build");
+    assert.equal(extractBinaryStem("cd backend && git status"), "git:status");
+    assert.equal(extractBinaryStem("npm run lint"), "npm:run:lint");
+    assert.equal(extractBinaryStem("npx --yes eslint@9.0.0 src/"), "npx:eslint");
+    assert.equal(extractBinaryStem("npx @biomejs/biome@1.8.0 check ."), "npx:@biomejs/biome");
+    assert.equal(extractBinaryStem("docker compose -f compose.yml up -d"), "docker:compose:up");
+    assert.equal(
+      extractBinaryStem('NODE_OPTIONS="--max-old-space-size=4096 --trace-warnings" node build.mjs'),
+      "node:build.mjs"
+    );
+    assert.equal(extractBinaryStem('Set-Location "/tmp/proj"; python3 check.py'), "python3:check.py");
+    console.log("[PASS] T26 Complex shell stem extraction (cd chains, npm:run:<s1>, npx:<pkg>, quoted env)");
+
+    // T27: Extended credential guard (database URIs, hyphenated x-api-key header, CLI --password flag)
+    assert.equal(containsSecretValue("psql postgres://admin:SuperSecretPass99@db.example.com:5432/app"), true);
+    assert.equal(containsSecretValue('curl -H "x-api-key: 9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c" https://a.test'), true);
+    assert.equal(containsSecretValue("mysql -u root --password SuperSecretPass99"), true);
+    assert.equal(containsSecretValue("Always read DATABASE_URL and X_API_KEY from process.env"), false);
+    console.log("[PASS] T27 Extended secret detection (DB URIs, x-api-key header, --password CLI flag)");
+
+    // T28: Corrupt profile.json wipe protection & read-only status/dashboard-data resilience
+    const corrData = path.join(tmpDir, "corrupt-data");
+    const corrRules = path.join(tmpDir, "corrupt-rules");
+    fs.mkdirSync(corrData, { recursive: true });
+    fs.mkdirSync(corrRules, { recursive: true });
+    fs.copyFileSync(trackedAgentsMd, path.join(corrRules, "AGENTS.md"));
+    const preciousLocal = path.join(corrRules, "evolved-always.local.md");
+    fs.writeFileSync(preciousLocal, "---\ntrigger: always_on\n---\n\n# Precious User Rules\n", "utf8");
+    fs.writeFileSync(path.join(corrData, "profile.json"), "{ CORRUPT_JSON_PAYLOAD ", "utf8");
+
+    const corrPaths = {
+      ...getPaths(REPO_ROOT),
+      dataDir: corrData,
+      rulesDir: corrRules,
+      rulesFile: path.join(corrRules, "AGENTS.md"),
+      alwaysLocalFile: preciousLocal,
+      profilePath: path.join(corrData, "profile.json"),
+    };
+    const corrHyd = hydrateProfileToLocalRules(corrPaths, undefined, { enforceBudget: false });
+    assert.equal(corrHyd.ok, false);
+    assert.equal(corrHyd.error, "CORRUPT_PROFILE_JSON");
+    assert.equal(fs.existsSync(preciousLocal), true, "T28 CRITICAL: corrupt profile.json wiped existing .local.md!");
+
+    const corrEnv = { AGY_EVOLVE_DATA_DIR: corrData, AGY_EVOLVE_RULES_DIR: corrRules };
+    const corrDoc = runCli(["doctor"], corrEnv, true);
+    assert.equal(corrDoc.status, 1, "T28 failed: doctor must flag corrupt profile.json");
+    assert.equal(JSON.parse(corrDoc.stdout).hydrationError, "CORRUPT_PROFILE_JSON");
+
+    // Unwritable rulesDir check on status & dashboard-data
+    const roData = path.join(tmpDir, "ro-data");
+    fs.mkdirSync(roData, { recursive: true });
+    fs.writeFileSync(
+      path.join(roData, "profile.json"),
+      JSON.stringify({ schema: 2, rules: [{ id: "R1", trigger: "always_on", text: "Keep safe" }] }),
+      "utf8"
+    );
+    const blockedRulesFile = path.join(tmpDir, "blocked-not-a-dir");
+    fs.writeFileSync(blockedRulesFile, "file blocking dir", "utf8");
+    const roEnv = { AGY_EVOLVE_DATA_DIR: roData, AGY_EVOLVE_RULES_DIR: blockedRulesFile };
+    const roStatus = JSON.parse(runCli(["status"], roEnv).stdout);
+    const roDash = JSON.parse(runCli(["dashboard-data"], roEnv).stdout);
+    assert.equal(typeof roStatus.rulesBytes, "number");
+    assert.equal(roStatus.withinBudget, true);
+    assert.equal(typeof roDash.budget.percentUsed, "number");
+    assert.equal(Number.isNaN(roDash.budget.percentUsed), false);
+    console.log("[PASS] T28 Corrupt profile.json wipe protection & read-only status/dashboard-data resilience");
+
+    // T29: Host-contract glob normalization ({ts,tsx} expansion + **/ prefix) & corrupt import error handling
+    const globNormEnv = {
+      AGY_EVOLVE_DATA_DIR: path.join(tmpDir, "gn-data"),
+      AGY_EVOLVE_RULES_DIR: path.join(tmpDir, "gn-rules"),
+    };
+    fs.mkdirSync(globNormEnv.AGY_EVOLVE_RULES_DIR, { recursive: true });
+    fs.copyFileSync(trackedAgentsMd, path.join(globNormEnv.AGY_EVOLVE_RULES_DIR, "AGENTS.md"));
+    runCli(
+      [
+        "apply-rule",
+        "--id",
+        "SRC-TS",
+        "--trigger",
+        "glob",
+        "--globs",
+        "src/**/*.{ts,tsx}",
+        "--text",
+        "Strict TS in src.",
+      ],
+      globNormEnv
+    );
+    const gnContent = fs.readFileSync(
+      path.join(globNormEnv.AGY_EVOLVE_RULES_DIR, "evolved-src-ts.local.md"),
+      "utf8"
+    );
+    assert.equal(
+      gnContent.includes('globs: "**/src/**/*.ts, **/src/**/*.tsx"'),
+      true,
+      `T29 failed: unexpected globs frontmatter: ${gnContent}`
+    );
+
+    const badImportFile = path.join(tmpDir, "corrupt.import.json");
+    fs.writeFileSync(badImportFile, "{ NOT VALID JSON", "utf8");
+    const badImpRes = runCli(["import", "--in", badImportFile], globNormEnv, true);
+    assert.equal(badImpRes.status, 1);
+    assert.equal(JSON.parse(badImpRes.stdout).error, "INVALID_BUNDLE_JSON");
+    console.log("[PASS] T29 Antigravity glob contract normalization & structured invalid-import handling");
+
+    // T30: 16-process concurrent race test (8 parallel apply-rule + 8 parallel Stop hooks -> 0 lost updates)
+    const raceData = path.join(tmpDir, "race-data");
+    const raceRules = path.join(tmpDir, "race-rules");
+    fs.mkdirSync(raceRules, { recursive: true });
+    fs.copyFileSync(trackedAgentsMd, path.join(raceRules, "AGENTS.md"));
+    const raceEnv = { ...process.env, AGY_EVOLVE_DATA_DIR: raceData, AGY_EVOLVE_RULES_DIR: raceRules };
+
+    const tasks = [];
+    for (let i = 0; i < 8; i += 1) {
+      tasks.push(
+        runAsyncProc(CLI_SCRIPT, ["apply-rule", "--id", `RACE-${i}`, "--text", `Concurrent rule ${i}`], raceEnv)
+      );
+      tasks.push(
+        runAsyncProc(
+          HOOK_SCRIPT,
+          ["--event", "Stop"],
+          raceEnv,
+          JSON.stringify({
+            conversationId: `rc-${i}`,
+            lastUserInput: `From now on always use tool${i} instead of old${i}`,
+          })
+        )
+      );
+    }
+    const raceResults = await Promise.all(tasks);
+    for (const r of raceResults) {
+      assert.equal(r.code, 0, `Concurrent worker failed: ${r.out} ${r.err}`);
+    }
+    const raceProfile = JSON.parse(fs.readFileSync(path.join(raceData, "profile.json"), "utf8"));
+    const raceObs = readObs(raceData);
+    assert.equal(raceProfile.rules.length, 8, `T30 race lost rules: got ${raceProfile.rules.length}/8`);
+    assert.equal(raceObs.length, 8, `T30 race lost observations: got ${raceObs.length}/8`);
+    console.log("[PASS] T30 16-process parallel race stress test (8/8 rules & 8/8 observations preserved)");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

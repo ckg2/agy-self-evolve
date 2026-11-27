@@ -53,10 +53,10 @@ git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git "$env:USER
 node "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve\scripts\evolve_cli.mjs" doctor --cache-node
 ```
 
-### 运行自检与 22 项红队回归测试
+### 运行自检与 30 项红队回归测试
 
 ```bash
-npm test          # 22 项功能、契约与红队对抗测试
+npm test          # 30 项功能、契约、并发与红队对抗测试
 npm run backtest  # 标准中英双语正负样本回测（误报率 0%）
 npm run doctor    # 环境、启动器与预算健康度检查
 ```
