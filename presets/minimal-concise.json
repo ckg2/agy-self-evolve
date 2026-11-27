@@ -1,0 +1,22 @@
+{
+  "name": "minimal-concise",
+  "title": "Minimal & Concise Engineering",
+  "description": "Direct answers without filler or emojis, minimal diffs, and mandatory verification before claiming completion.",
+  "rules": [
+    {
+      "id": "MC-01",
+      "trigger": "always_on",
+      "text": "Communicate directly and concisely: omit emojis, filler intros, and closing pleasantries; lead with concrete findings or code."
+    },
+    {
+      "id": "MC-02",
+      "trigger": "always_on",
+      "text": "Keep changes surgical: read relevant config and source files before editing, avoid unrelated refactors, and confirm before deleting user data."
+    },
+    {
+      "id": "MC-03",
+      "trigger": "always_on",
+      "text": "Verify before completion: run actual tests or validation commands and check exit codes before stating a task is fixed or done."
+    }
+  ]
+}

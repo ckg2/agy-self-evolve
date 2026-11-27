@@ -7,3 +7,5 @@ config.local.json
 .evolve-local/
 plugin_data/
 *.export.json
+rules/*.local.md
+node_path.txt

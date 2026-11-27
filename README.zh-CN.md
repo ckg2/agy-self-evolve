@@ -1,53 +1,65 @@
-# agy-self-evolve（Google Antigravity 纯白板自进化插件）
+# agy-self-evolve v2.0（Google Antigravity 跨平台自进化记忆与技能合成插件）
 
 [English](README.md) | 简体中文
 
-一个面向 **Google Antigravity** 的**纯白板、零守护进程、跨平台自进化记忆与技能合成插件**。
+面向 **Google Antigravity** 的**零守护进程、Git 升级零冲突、跨平台自进化记忆与技能合成插件**。
 
-不同于越写越长且容易过时的静态 `AGENTS.md` / `CLAUDE.md`，也不同于后台乱改配置导致上下文腐烂（Context Rot）的自动记忆插件，`agy-self-evolve` 出厂即为干净空白底座：每个安装它的人都能从零开始，随着自己每天聊天、纠错、排障，让插件自动摸清**他自己的编程偏好与高频套路**，并在经过本人确认后沉淀为精简规则、可复用技能（`SKILL.md`）、命令行工具或防呆拦截门禁。
-
----
-
-## 核心特性
-
-1. **出厂纯白板，千人千面动态进化**：
-   - 预置空白 `rules/AGENTS.md` 模板，不强加作者个人偏好；
-   - 新用户可用 `/evolve init` 一键从电脑上已有的 `CLAUDE.md` / `.cursorrules` / `.windsurfrules` 导入习惯，也可以完全零配置直接开始日常对话；
-   - 除中英双语显式偏好识别外，内置**去噪语义骨架提取**，能自动发现每个用户自己最常重复的专属工作流（无需提前写死关键词）。
-2. **中英双语子句级去噪**：
-   - 自动按标点与连词切分长句，过滤“一次性 / 先不要 / 暂时 / just this once / for now”等局部临时指令，避免把权宜之计写进永久规矩。
-3. **双信任域隔离与防注入清洗**：
-   - 严格区分用户亲口输入（`user_utterance`）与终端命令排障轨迹（`untrusted_tool_trace`），自动屏蔽同命令 TDD 红绿灯噪音，并拒入含密钥或 `curl ... | sh` 外联管道的危险命令。
-4. **零模型 Token 提醒与硬预算护栏**：
-   - 只有同一模式在至少 `2` 个会话累计出现满 `3` 次时，才在下次启动会话通过 `metadata.user_markdown` 在界面展示一行提示（大模型侧严格 `0` Token 消耗）；
-   - 通过 `evolve_cli.mjs` 强制锁死常驻规则 `< 4,000 Bytes` 上限，支持 `--supersedes` 旧规替换、`undo` 一键回滚、屏蔽误报与跨设备导出导入。
-5. **纯 Node 零依赖，免锁兼容沙盒**：
-   - 仅依赖 Node.js 标准库（`>= 18.18.0`），使用纯 UTF-8 `.jsonl` / `.json` 存储，彻底规避 SQLite WAL 在受限沙盒内的文件锁报错。
+不同于越写越臃肿且容易过时的静态 `AGENTS.md`，也不同于直接改写 Git 受控文件导致 `git pull` 冲突或把闲聊误记为永久规则的粗糙记忆脚本，`agy-self-evolve` v2.0 出厂即为纯净白板底座：将用户确认的个人规则保存在持久数据目录 `${PLUGIN_DATA}/profile.json` 中，自动水合渲染至 `.gitignore` 忽略的 `rules/*.local.md`（支持 `always_on`、`glob`、`model_decision` 多触发器与 `SessionStart` 毫秒级自愈），开箱兼容全球任何开发者电脑与高阶本地工具链。
 
 ---
 
-## 一行命令安装
+## v2.0 核心特性升级
 
-### macOS / Linux
+1. **Git 零脏改水合架构 + 多触发器按需规则**：
+   - 受 Git 跟踪的 `rules/AGENTS.md` 与 `hooks.json` 保持只读不动，日后 `git pull` 升级永远零冲突；
+   - 用户规则真源存于 `${PLUGIN_DATA}/profile.json`，自动水合生成 `rules/evolved-always.local.md`（锁死常驻聚合 `< 4,000 Bytes` 上限）及按需规则 `rules/evolved-<slug>.local.md`（支持按文件 `glob` 或 `model_decision` 按需激活）；重装插件后在下次 `SessionStart` 自动自愈恢复。
+2. **门控槽位传感器（高召回、零误报）**：
+   - **防自激与防闲聊洪泛**：自动屏蔽 `/evolve` 等斜杠指令自激入账，相对路径（`src/app.tsx` vs `pages/home.tsx`）统一归一化，工作流骨架强制要求工程动作动词门禁，彻底拦截百科闲聊问答；
+   - **同义槽位聚类与直接纠偏识别**：自动将不同说法的同类偏好（如 3 种 `pnpm` 替代 `npm` 表述或 `"Don't use emojis"` 否定纠偏）聚合成单一候选键，并支持中文语音输入（ASR）同音纠错；
+   - **子命令级排障配对**：自动剥离 PowerShell `&` 包装器，按子命令隔离 `git:push` 与 `git:status`，过滤同命令 TDD 循环，仅捕获 8 步以内的真实异参修复。
+3. **精准凭证防护与脱敏导出**：
+   - 允许正常记录提及环境变量名（如 `GEMINI_API_KEY` 读取规范）的安全规则，同时精准拦截与脱敏 `AIzaSy...`、`sk-...`、`Bearer` 等真实凭证；`export` 默认仅导出脱敏规则结构，零泄露本机路径。
+4. **跨平台免配置 Node 寻路 + 原生交互看板**：
+   - 内置 `hook_entry.sh` / `hook_entry.cmd` 自动探测 `PATH`、`node_path.txt`、`nvm`、`fnm`、`Volta` 与 Homebrew，极端缺 Node 环境亦返回合法契约 JSON；
+   - 支持 `/evolve dashboard` 原生 `<agent-embed>` 内联可视化看板、`presets` 三套开箱预设与 `backtest` 确定性负样本回测 CLI。
+
+---
+
+## 一键安装与升级
+
+环境要求：**Node.js >= 18.18.0** 与 **Google Antigravity**。
+
+### 方式一：克隆并运行一键安装/无损升级器（推荐）
+
+自动缓存当前 Node 路径，且若检测到旧版安装会自动备份并无损迁移已有宪章与条件规则：
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git ~/.gemini/config/plugins/agy-self-evolve
+git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git
+cd agy-self-evolve
+node install.mjs
 ```
 
-### Windows (PowerShell)
+### 方式二：直接克隆至插件目录
+
+```bash
+# macOS / Linux
+git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git ~/.gemini/config/plugins/agy-self-evolve
+node ~/.gemini/config/plugins/agy-self-evolve/scripts/evolve_cli.mjs doctor --cache-node
+```
 
 ```powershell
+# Windows (PowerShell)
 git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve"
+node "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve\scripts\evolve_cli.mjs" doctor --cache-node
 ```
 
-安装后可在插件目录运行健康检查与自测：
+### 运行自检与 22 项红队回归测试
 
 ```bash
-node scripts/evolve_cli.mjs doctor
-npm test
+npm test          # 22 项功能、契约与红队对抗测试
+npm run backtest  # 标准中英双语正负样本回测（误报率 0%）
+npm run doctor    # 环境、启动器与预算健康度检查
 ```
-
-> **提示**：如果你使用 `nvm` / `fnm` 等版本管理器导致桌面端 GUI 启动钩子时找不到 `node`，在安装目录下执行一次 `node scripts/evolve_cli.mjs doctor --fix-node` 即可将本机 `node` 绝对路径绑定到本地 `hooks.json`。
 
 ---
 
@@ -55,35 +67,28 @@ npm test
 
 | 指令 | 作用 |
 |---|---|
-| `/evolve init` | 首次引导：扫描导入已有规则文件，或通过 3 个简短问题初始化。 |
-| `/evolve` | 审阅跨会话成熟的使用偏好与排障线索，经确认后铸造规则/技能/脚本/门禁。 |
-| `/evolve status` | 查看 `rules/AGENTS.md` 字节占用、账本统计与备份快照数量。 |
-| `/evolve undo` | 一键回滚最近一次对 `rules/AGENTS.md` 的修改。 |
-| `/evolve export` / `import` | 打包导出或在新电脑导入个人规则与已沉淀记录。 |
+| `/evolve init` | 首次引导：扫描导入已有 `CLAUDE.md` / `.cursorrules`，选用 3 套开箱预设，或通过 3 个问题快速初始化。 |
+| `/evolve` | 审阅跨会话成熟的使用偏好与排障线索，经确认后铸造常驻/按需规则、技能、CLI 工具或灰度门禁。 |
+| `/evolve dashboard` | 在聊天窗内联渲染原生 `<agent-embed>` 预算、规则与候选项看板。 |
+| `/evolve status` | 查看 `<4KB` 常驻预算占用、水合文件数、账本统计与本地可选适配器状态。 |
+| `/evolve boost-jev` | 一键展开第一性原理拆解 + 苏格拉底追问 + JEV/多准则对抗审查。 |
+| `/evolve undo` | 从自动快照一键回滚最近一次 `profile.json` 变更并重新水合。 |
+| `/evolve export` / `import` | 默认安全脱敏导出或跨设备导入个人规则与已处理键（兼容 v1/v2 格式）。 |
 
 ---
 
-## 如何发布到你的 GitHub 仓库
+## 发布到 GitHub 指南
 
-仓库已完成标准化构建与本地 `main` 分支初始化，按以下 3 步即可公开发布：
-
-1. **在 GitHub 网页新建空仓库**：
-   登录 GitHub，新建一个公开仓库命名为 `agy-self-evolve`（**不要**勾选 Add README / .gitignore / License，保持完全空库）。
-2. **替换仓名占位符并推送**：
-   在本地仓库目录执行（把 `YOUR_GITHUB_USERNAME` 换成你的真实 GitHub 用户名）：
+1. 在 GitHub 新建公开空仓库 `agy-self-evolve`（不勾选初始化文件）。
+2. 将 `plugin.json`、`README.md`、`README.zh-CN.md` 中的 `YOUR_GITHUB_USERNAME` 替换为你的 GitHub 用户名后提交推送：
    ```bash
-   # 将 plugin.json、README.md、README.zh-CN.md 中的 YOUR_GITHUB_USERNAME 替换为你的用户名并补充提交
    git add -A
-   git commit -m "docs: set repository url"
+   git commit -m "chore: set github repository url"
    git remote add origin https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git
    git push -u origin main
+   git tag v2.0.0 && git push origin v2.0.0
    ```
-3. **打上正式版本号标签（可选但推荐）**：
-   ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
-   ```
-   推送后 GitHub Actions（`.github/workflows/ci.yml`）会自动在 Windows / macOS / Linux 三端跑通全部 `npm test` 与 `npm run doctor`。
+   推送后 GitHub Actions 将在 Ubuntu / macOS / Windows × Node 18 / 20 / 22（9 组矩阵）自动验证 `npm test`、`npm run backtest` 与 `npm run doctor`。
 
 ---
 

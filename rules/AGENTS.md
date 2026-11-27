@@ -1,5 +1,4 @@
-# Personal Preferences & Engineering Guidelines (Managed by agy-self-evolve)
+# Adaptive Preferences & Engineering Guidelines (agy-self-evolve)
 
-<!-- AGY-SELF-EVOLVE:RULES-START -->
-<!-- Blank slate on fresh install. Run `/evolve init` to bootstrap, or just use Antigravity normally — mature preferences confirmed via `/evolve` will be maintained here within a strict <4KB budget. -->
-<!-- AGY-SELF-EVOLVE:RULES-END -->
+<!-- Keep this git-tracked file unmodified so `git pull` upgrades stay conflict-free. -->
+<!-- Confirmed personal rules live in `${PLUGIN_DATA}/profile.json` and auto-hydrate into gitignored `rules/*.local.md` within a strict <4KB always-on budget. -->

@@ -1,0 +1,28 @@
+{
+  "name": "fullstack-rigorous",
+  "title": "Fullstack Rigorous Engineering",
+  "description": "Strict type safety, root-cause debugging, destructive-action guardrails, plus on-demand test glob rules.",
+  "rules": [
+    {
+      "id": "FS-01",
+      "trigger": "always_on",
+      "text": "Preserve end-to-end type safety: avoid `any` or blind type assertions, handle error boundaries explicitly, and match existing repository conventions."
+    },
+    {
+      "id": "FS-02",
+      "trigger": "always_on",
+      "text": "Debug from root causes: reproduce failures first, inspect actual error output or `--help`, and switch strategy if the same fix direction fails twice."
+    },
+    {
+      "id": "FS-03",
+      "trigger": "always_on",
+      "text": "Ask before destructive actions: list target paths and get explicit approval before deleting files, dropping tables, or force-pushing."
+    },
+    {
+      "id": "FS-TEST-GLOB",
+      "trigger": "glob",
+      "globs": "**/*.test.*, **/*.spec.*, **/tests/**",
+      "text": "When editing or adding tests: never weaken, skip, or delete existing assertions just to pass; cover empty inputs, boundary cases, and error paths."
+    }
+  ]
+}

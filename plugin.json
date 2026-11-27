@@ -1,14 +1,14 @@
 {
   "name": "agy-self-evolve",
   "displayName": "Self-Evolve: Adaptive Memory & Skill Synthesizer",
-  "version": "1.0.0",
-  "description": "Blank-slate self-evolving memory and skill synthesizer for Google Antigravity. Passively learns your coding preferences, recurring workflows, and CLI fixes, distilling them into rules, skills, tools, or safety hooks upon your approval.",
+  "version": "2.0.0",
+  "description": "Zero-daemon, git-clean self-evolving memory and skill synthesizer for Google Antigravity. Passively learns coding preferences, recurring workflows, and CLI fixes, hydrating rules, skills, tools, or staged safety hooks upon approval.",
   "logo": "assets/logo.svg",
   "author": "Open Source Contributors",
   "repository": "https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve",
   "suggestedPrompts": [
-    "/evolve init Bootstrap my personal preferences from existing configs or a quick Q&A",
+    "/evolve init Bootstrap preferences from existing configs, presets, or quick Q&A",
     "/evolve Review mature habits and synthesize rules, skills, tools, or hooks",
-    "/evolve status Check rules budget, observation ledger stats, and plugin health"
+    "/evolve dashboard Open interactive budget, rules, and candidate overview"
   ]
 }

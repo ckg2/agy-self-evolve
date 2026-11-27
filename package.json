@@ -1,7 +1,7 @@
 {
   "name": "agy-self-evolve",
-  "version": "1.0.0",
-  "description": "Blank-slate self-evolving memory and skill synthesizer plugin for Google Antigravity",
+  "version": "2.0.0",
+  "description": "Zero-daemon, git-clean self-evolving memory and skill synthesizer plugin for Google Antigravity",
   "private": false,
   "license": "MIT",
   "type": "module",
@@ -10,7 +10,9 @@
   },
   "scripts": {
     "test": "node tests/selftest.mjs",
-    "doctor": "node scripts/evolve_cli.mjs doctor"
+    "doctor": "node scripts/evolve_cli.mjs doctor",
+    "backtest": "node scripts/evolve_cli.mjs backtest",
+    "install-plugin": "node install.mjs"
   },
   "keywords": [
     "antigravity",
