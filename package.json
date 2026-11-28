@@ -4,6 +4,11 @@
   "description": "Zero-daemon, git-clean self-evolving memory and skill synthesizer plugin for Google Antigravity",
   "private": false,
   "license": "MIT",
+  "homepage": "https://github.com/ckg2/agy-self-evolve#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ckg2/agy-self-evolve.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=18.18.0"

@@ -30,7 +30,7 @@ Requirements: **Node.js >= 18.18.0** and **Google Antigravity**.
 Works on **macOS, Linux, and Windows** (automatically caches your exact Node binary path for GUI sessions and migrates any existing v1/custom rules losslessly):
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git
+git clone https://github.com/ckg2/agy-self-evolve.git
 cd agy-self-evolve
 node install.mjs
 ```
@@ -39,13 +39,13 @@ node install.mjs
 
 ```bash
 # macOS / Linux
-git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git ~/.gemini/config/plugins/agy-self-evolve
+git clone https://github.com/ckg2/agy-self-evolve.git ~/.gemini/config/plugins/agy-self-evolve
 node ~/.gemini/config/plugins/agy-self-evolve/scripts/evolve_cli.mjs doctor --cache-node
 ```
 
 ```powershell
 # Windows (PowerShell)
-git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve"
+git clone https://github.com/ckg2/agy-self-evolve.git "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve"
 node "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve\scripts\evolve_cli.mjs" doctor --cache-node
 ```
 

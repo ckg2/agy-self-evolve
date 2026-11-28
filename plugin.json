@@ -5,7 +5,7 @@
   "description": "Zero-daemon, git-clean self-evolving memory and skill synthesizer for Google Antigravity. Passively learns coding preferences, recurring workflows, and CLI fixes, hydrating rules, skills, tools, or staged safety hooks upon approval.",
   "logo": "assets/logo.svg",
   "author": "Open Source Contributors",
-  "repository": "https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve",
+  "repository": "https://github.com/ckg2/agy-self-evolve",
   "suggestedPrompts": [
     "/evolve init Bootstrap preferences from existing configs, presets, or quick Q&A",
     "/evolve Review mature habits and synthesize rules, skills, tools, or hooks",

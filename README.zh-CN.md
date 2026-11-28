@@ -34,7 +34,7 @@
 自动缓存当前 Node 路径，且若检测到旧版安装会自动备份并无损迁移已有宪章与条件规则：
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git
+git clone https://github.com/ckg2/agy-self-evolve.git
 cd agy-self-evolve
 node install.mjs
 ```
@@ -43,13 +43,13 @@ node install.mjs
 
 ```bash
 # macOS / Linux
-git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git ~/.gemini/config/plugins/agy-self-evolve
+git clone https://github.com/ckg2/agy-self-evolve.git ~/.gemini/config/plugins/agy-self-evolve
 node ~/.gemini/config/plugins/agy-self-evolve/scripts/evolve_cli.mjs doctor --cache-node
 ```
 
 ```powershell
 # Windows (PowerShell)
-git clone https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve"
+git clone https://github.com/ckg2/agy-self-evolve.git "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve"
 node "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve\scripts\evolve_cli.mjs" doctor --cache-node
 ```
 
@@ -77,18 +77,11 @@ npm run doctor    # 环境、启动器与预算健康度检查
 
 ---
 
-## 发布到 GitHub 指南
+## 从源码更新与贡献指南
 
-1. 在 GitHub 新建公开空仓库 `agy-self-evolve`（不勾选初始化文件）。
-2. 将 `plugin.json`、`README.md`、`README.zh-CN.md` 中的 `YOUR_GITHUB_USERNAME` 替换为你的 GitHub 用户名后提交推送：
-   ```bash
-   git add -A
-   git commit -m "chore: set github repository url"
-   git remote add origin https://github.com/YOUR_GITHUB_USERNAME/agy-self-evolve.git
-   git push -u origin main
-   git tag v2.0.0 && git push origin v2.0.0
-   ```
-   推送后 GitHub Actions 将在 Ubuntu / macOS / Windows × Node 18 / 20 / 22（9 组矩阵）自动验证 `npm test`、`npm run backtest` 与 `npm run doctor`。
+- **日常零冲突更新**：个人规则保存在插件目录外并通过 `.gitignore` 隔离，直接执行 `git pull` 或重新运行 `node install.mjs` 即可平滑升级；
+- **持续集成**：仓库内 [ci.yml](.github/workflows/ci.yml) 已配置 Ubuntu / macOS / Windows × Node 18 / 20 / 22（9 组矩阵）自动化回归验证 `npm test`、`npm run backtest` 与 `npm run doctor`；
+- **提交规范**：欢迎通过 Issue 与 Pull Request 贡献新语言模式或预设模板（PR 提交前请确保 `npm test` 全部通过且无本机隐私路径）。
 
 ---
 
