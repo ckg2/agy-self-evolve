@@ -1,27 +1,28 @@
-# agy-self-evolve v2.0（Google Antigravity 跨平台自进化记忆与技能合成插件）
+# agy-self-evolve v2.1（Google Antigravity 跨平台自进化记忆与自进化管家插件）
 
 [English](README.md) | 简体中文
 
-面向 **Google Antigravity** 的**零守护进程、Git 升级零冲突、跨平台自进化记忆与技能合成插件**。
+面向 **Google Antigravity** 的**零守护进程、Git 升级零冲突、跨平台自进化记忆与右侧实时管理面板插件**。
 
-不同于越写越臃肿且容易过时的静态 `AGENTS.md`，也不同于直接改写 Git 受控文件导致 `git pull` 冲突或把闲聊误记为永久规则的粗糙记忆脚本，`agy-self-evolve` v2.0 出厂即为纯净白板底座：将用户确认的个人规则保存在持久数据目录 `${PLUGIN_DATA}/profile.json` 中，自动水合渲染至 `.gitignore` 忽略的 `rules/*.local.md`（支持 `always_on`、`glob`、`model_decision` 多触发器与 `SessionStart` 毫秒级自愈），开箱兼容全球任何开发者电脑与高阶本地工具链。
+不同于越写越臃肿且容易过时的静态 `AGENTS.md`，也不同于直接改写 Git 受控文件导致 `git pull` 冲突或把闲聊/提示词误记为永久规则的粗糙记忆脚本，`agy-self-evolve` v2.1 出厂即为纯净白板底座：将用户确认的个人规则保存在持久数据目录 `${PLUGIN_DATA}/profile.json` 中，自动水合渲染至 `.gitignore` 忽略的 `rules/*.local.md`（支持 `always_on`、`glob`、`model_decision` 多触发器与 `SessionStart` 毫秒级自愈），并自带零外部依赖的右侧「**自进化管家**」交互面板（`sidecars/evolve_panel`），开箱兼容全球任何开发者电脑与高阶本地工具链。
 
 ---
 
-## v2.0 核心特性升级
+## v2.1 核心特性升级
 
-1. **Git 零脏改水合架构 + 多触发器按需规则**：
-   - 受 Git 跟踪的 `rules/AGENTS.md` 与 `hooks.json` 保持只读不动，日后 `git pull` 升级永远零冲突；
-   - 用户规则真源存于 `${PLUGIN_DATA}/profile.json`，自动水合生成 `rules/evolved-always.local.md`（锁死常驻聚合 `< 4,000 Bytes` 上限）及按需规则 `rules/evolved-<slug>.local.md`（支持按文件 `glob` 或 `model_decision` 按需激活）；重装插件后在下次 `SessionStart` 自动自愈恢复。
-2. **门控槽位传感器（高召回、零误报）**：
-   - **防自激与防闲聊洪泛**：自动屏蔽 `/evolve` 等斜杠指令自激入账，相对路径（`src/app.tsx` vs `pages/home.tsx`）统一归一化，工作流骨架强制要求工程动作动词门禁，彻底拦截百科闲聊问答；
-   - **同义槽位聚类与直接纠偏识别**：自动将不同说法的同类偏好（如 3 种 `pnpm` 替代 `npm` 表述或 `"Don't use emojis"` 否定纠偏）聚合成单一候选键，并支持中文语音输入（ASR）同音纠错；
-   - **子命令级排障配对**：自动剥离 PowerShell `&` 包装器，按子命令隔离 `git:push` 与 `git:status`，过滤同命令 TDD 循环，仅捕获 8 步以内的真实异参修复。
-3. **精准凭证防护与脱敏导出**：
-   - 允许正常记录提及环境变量名（如 `GEMINI_API_KEY` 读取规范）的安全规则，同时精准拦截与脱敏 `AIzaSy...`、`sk-...`、`Bearer` 等真实凭证；`export` 默认仅导出脱敏规则结构，零泄露本机路径。
-4. **跨平台免配置 Node 寻路 + 原生交互看板**：
-   - 内置 `hook_entry.sh` / `hook_entry.cmd` 自动探测 `PATH`、`node_path.txt`、`nvm`、`fnm`、`Volta` 与 Homebrew，极端缺 Node 环境亦返回合法契约 JSON；
-   - 支持 `/evolve dashboard` 原生 `<agent-embed>` 内联可视化看板、`presets` 三套开箱预设与 `backtest` 确定性负样本回测 CLI。
+1. **右侧「自进化管家」真闭环面板（`sidecars/evolve_panel`）**：
+   - **真晋升 + 信任硬门禁**：用户偏好（`user_utterance`）支持内联编辑、实时字节预估并真实写入 `profile.json` 完成水合；CLI 排障日志（`untrusted_tool_trace`）由前后端双层硬拦截禁止直写常驻规则，仅引导交由对话 AI 审查；
+   - **零内联 `onclick` 防 XSS + 动态路径**：全部按钮采用 `data-*` 事件委托彻底根除 HTML 实体解码 XSS；核心逻辑抽离为纯零依赖 `panel_core.mjs`，动态复用 `getPaths()`，支持跨平台 CI 全量自动化单测；
+   - **预算瘦身与可反悔治理**：支持规则增删改、逐条规则 UTF-8 字节账单、一键常驻转按需释放 4KB 预算、任意历史快照恢复与 `undo/redo` 双向反悔、误屏蔽一键恢复（`unignore`）以及老化单次噪音预览/备份清理（`prune`）。
+2. **中英双语门控槽位传感器（高召回、零误报）**：
+   - **粘贴/提示词/日志预闸门**：先剥离代码块、反引号与英文括号注释再判定偏好，拦截终端 `====` 横幅、Markdown 列表粘贴与一次性任务句，彻底解决“提示词里含 `never` 被误抓为全局规范”的问题；
+   - **中英双语同义槽位聚类 + 语音纠偏**：新增中文概念槽位归并（如不同说法的“不要用 emoji”、“通俗易懂汇报”自动收敛成单一成熟键）及常见中文语音（ASR）纠偏；
+   - **子命令级排障配对**：自动剥离 PowerShell `&` 包装器，按子命令隔离 `git:push` 与 `git:status`，过滤同命令 TDD 循环。
+3. **原子性前校验与精准凭证防护**：
+   - 写入 `profile.json` 前同时校验 4,000 B 常驻上限与 24,000 B 单条作用域上限，杜绝失败写入导致失步；
+   - 允许正常记录提及环境变量名（如 `GEMINI_API_KEY`）的安全规则，同时硬拒绝将真实密钥（`AIzaSy...`、`sk-...`、`Bearer` 等）写入规则或观察账本。
+4. **跨平台免配置 Node 寻路 + 完整打包安装器**：
+   - `install.mjs` 自动同步 `sidecars/evolve_panel` 与核心引擎并缓存 Node 路径；`hook_entry.sh` / `hook_entry.cmd` 在极端缺 Node 环境亦返回合法契约 JSON。
 
 ---
 
@@ -53,12 +54,12 @@ git clone https://github.com/ckg2/agy-self-evolve.git "$env:USERPROFILE\.gemini\
 node "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve\scripts\evolve_cli.mjs" doctor --cache-node
 ```
 
-### 运行自检与 30 项红队回归测试
+### 运行自检与 56 项红队回归测试
 
 ```bash
-npm test          # 30 项功能、契约、并发与红队对抗测试
+npm test          # 56 项功能、契约、并发、侧栏 DOM 沙箱与红队对抗测试
 npm run backtest  # 标准中英双语正负样本回测（误报率 0%）
-npm run doctor    # 环境、启动器与预算健康度检查
+npm run doctor    # 环境、启动器、侧栏面板与预算健康度检查
 ```
 
 ---

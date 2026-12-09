@@ -1,22 +1,22 @@
-# agy-self-evolve (v2.0)
+# agy-self-evolve (v2.1)
 
 English | [简体中文](README.zh-CN.md)
 
-A **zero-daemon, git-clean, cross-platform self-evolving memory and skill synthesizer** plugin for **Google Antigravity**.
+A **zero-daemon, git-clean, cross-platform self-evolving memory, rule-governance, and auxiliary side-pane plugin** for **Google Antigravity**.
 
-Unlike static `AGENTS.md` / `CLAUDE.md` files that go stale—or heavy background auto-memories that suffer from context rot and `git pull` merge conflicts—`agy-self-evolve` starts completely blank for every user, passively learns your real coding style, recurring workflows, and CLI troubleshooting repairs, and hydrates confirmed patterns into gitignored `.local.md` multi-trigger rules (`always_on`, `glob`, `model_decision`), reusable `SKILL.md` skills, deterministic CLI tools, or staged safety hooks.
+Unlike static `AGENTS.md` / `CLAUDE.md` files that go stale—or heavy background auto-memories that suffer from context rot and `git pull` merge conflicts—`agy-self-evolve` starts completely blank for every user, passively learns your real coding style, recurring workflows, and CLI troubleshooting repairs, and hydrates confirmed patterns into gitignored `.local.md` multi-trigger rules (`always_on`, `glob`, `model_decision`), reusable `SKILL.md` skills, deterministic CLI tools, or staged safety hooks—backed by a built-in **Self-Evolve Manager** auxiliary side pane (`sidecars/evolve_panel`).
 
 ---
 
-## Why `agy-self-evolve` v2.0?
+## Why `agy-self-evolve` v2.1?
 
-| Pain Point in Existing Solutions | How `agy-self-evolve` v2.0 Solves It |
+| Pain Point in Existing Solutions | How `agy-self-evolve` v2.1 Solves It |
 |---|---|
 | Editing tracked `AGENTS.md` or `hooks.json` breaks `git pull` | Stores your canonical rules in `${PLUGIN_DATA}/profile.json`, auto-hydrates gitignored `rules/*.local.md` (with `SessionStart` self-healing), and discovers Node across `PATH`, `nvm`, `fnm`, `Volta`, and Homebrew without dirtying git. |
-| Static `AGENTS.md` bloats endlessly | Enforces a hard **`4,000-byte` always-on cap** while allowing scoped rules to use `trigger: glob` or `trigger: model_decision` on demand. |
-| Auto-memory turns one-off hacks or trivia into permanent rules | Bilingual clause splitting + temporary exception filtering (`just this once`, `for now`, `一次性`, `先不要`) + action-verb workflow gate + deterministic `backtest` CLI. |
-| Paraphrased preferences fragment into orphan entries | Slot + polarity canonicalization merges synonyms (`always use pnpm instead of npm` / `prefer pnpm over npm`) and captures direct negative corrections (`Don't use emojis`). |
-| External web/tool output poisons memory or leaks API keys | Isolates `trust: "user_utterance"` from `trust: "untrusted_tool_trace"`, preserves bare env-var names (`GEMINI_API_KEY` in `.env`) while redacting live tokens (`AIzaSy...`, `sk-...`, `Bearer`), and exports sanitized bundles by default. |
+| Static `AGENTS.md` bloats endlessly | Enforces a hard **`4,000-byte` always-on cap** with per-rule UTF-8 byte breakdown (`rules`), one-click `set-trigger` demotion to `glob`/`model_decision`, and pre-write `24KB` scoped-file validation. |
+| Auto-memory captures pasted prompts, terminal banners, or one-off hacks | Strips fenced/backticked/quoted spans before directive matching, blocks terminal `====` banners & one-off task instructions, filters temporary exceptions (`just this once`, `一次性`, `先不要`), and verifies 0% FPR via `backtest`. |
+| Paraphrased Chinese or English preferences fragment into singletons | Bilingual slot + polarity canonicalization merges both English (`use pnpm over npm`) and Chinese (`禁止输出emoji表情` / `通俗易懂汇报`) synonyms and normalizes common ASR homophones. |
+| Side-pane buttons hide items without saving rules, risk XSS, or destroy backups | Decoupled zero-dependency `sidecars/evolve_panel/panel_core.mjs` uses strict `data-*` event delegation (zero inline `onclick`), real `promote-to-rule` with hard `untrusted_tool_trace` + secret blocking, reversible `undo`/`redo`, `restore-backup`, `unignore`, and `prune`. |
 | GUI launches lack shell `PATH` or crash on bare relative paths | Zero-config `hook_entry.sh` / `hook_entry.cmd` launchers emit valid contract JSON even if Node is missing, and `SKILL.md` resolves `<plugin_dir>` absolutely from any workspace CWD. |
 
 ---
@@ -52,9 +52,9 @@ node "$env:USERPROFILE\.gemini\config\plugins\agy-self-evolve\scripts\evolve_cli
 ### Verify Installation
 
 ```bash
-npm test          # 30-item functional, contract, concurrency & red-team regression suite
+npm test          # 56-item functional, contract, concurrency, sidecar DOM & red-team regression suite
 npm run backtest  # Negative/positive benchmark corpus check (0% false positive rate)
-npm run doctor    # Runtime health & budget verification
+npm run doctor    # Runtime health, sidecar & budget verification
 ```
 
 ---

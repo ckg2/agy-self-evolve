@@ -1,0 +1,21 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "自进化偏好与习惯管家",
+  "description": "管理 <4,000B 常驻规则预算、规则增删改与按需降级、安全晋升用户偏好、快照可逆回滚及观察池噪音治理。",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "自进化偏好与习惯管家",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "自进化管家"
+      }
+    ]
+  }
+}

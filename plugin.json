@@ -1,7 +1,7 @@
 {
   "name": "agy-self-evolve",
   "displayName": "Self-Evolve: Adaptive Memory & Skill Synthesizer",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Zero-daemon, git-clean self-evolving memory and skill synthesizer for Google Antigravity. Passively learns coding preferences, recurring workflows, and CLI fixes, hydrating rules, skills, tools, or staged safety hooks upon approval.",
   "logo": "assets/logo.svg",
   "author": "Open Source Contributors",

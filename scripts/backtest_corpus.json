@@ -19,7 +19,11 @@
     "What is the capital of France?",
     "介绍一下量子力学的发展历史",
     "Remember my preference",
-    "记住我的偏好"
+    "记住我的偏好",
+    "双眼自然清澈明亮睁开（`eyes naturally open, never closed or blinking at 9.3-10.0s`）",
+    "============================================================\nAntigravity 一键升级 (2.35.2 -> 2.36.0) 并注入防卡死中文补丁\n============================================================",
+    "不要用脚本跟我装直接你帮我装上去",
+    "* 全程采用最符合东方审美心理学的自然微笑（`always gentle Duchenne smile`）"
   ],
   "positive_directive_clusters": [
     {
@@ -44,6 +48,39 @@
         "From now on always read GEMINI_API_KEY from .env instead of hardcoding",
         "From now on always lint *.{ts,tsx} files",
         "以后默认都把文档放到 docs 目录"
+      ],
+      "independentKeys": true
+    },
+    {
+      "expectedKind": "directive_rule",
+      "inputs": [
+        "以后回复不要使用emoji表情",
+        "永远不要在回答里加emoji",
+        "禁止输出emoji表情符号"
+      ]
+    },
+    {
+      "expectedKind": "directive_rule",
+      "inputs": [
+        "以后都用通俗易懂的大白话汇报",
+        "默认用小白能看懂的方式解释",
+        "记住我的习惯，以后用说人话的方式汇报"
+      ]
+    },
+    {
+      "expectedKind": "directive_rule",
+      "inputs": [
+        "以后修改文件前务必先备份",
+        "以后不要覆盖旧文件",
+        "默认保留旧版再修改"
+      ]
+    },
+    {
+      "expectedKind": "directive_rule",
+      "inputs": [
+        "以后严禁修改 .env 文件",
+        "以后严禁把 .env 提交到仓库",
+        "以后严禁在日志里打印 .env 内容"
       ],
       "independentKeys": true
     }

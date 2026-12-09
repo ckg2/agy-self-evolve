@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Cross-platform, zero-dependency lifecycle hook & hydration engine for agy-self-evolve v2.0.
+ * Cross-platform, zero-dependency lifecycle hook & hydration engine for agy-self-evolve v2.1.
  * Events: SessionStart | PostToolUse (run_command) | Stop
  * Safety: Fail-Open on all unexpected errors; cross-process file lock & atomic tmp+rename writes;
  * corrupt-profile wipe protection; strict separation of user_utterance vs untrusted_tool_trace;
@@ -157,19 +157,42 @@ const META_LEADIN_ONLY_RE =
   /^(?:please\s+)?(?:remember\s+(?:my\s+)?(?:preferences?|habits?|rules?|this)|make\s+it\s+a\s+rule|note\s+this\s+preference|from\s+now\s+on|by\s+default|记住(?:我的)?(?:习惯|偏好|规矩|规则)?|记一下|立个规矩)[.!]?$/i;
 
 const DURABLE_RULE_RE =
-  /(以后.*(?:都|一律|默认|生成|放|存|改|写|用|按|别|不要)|记住.*(?:习惯|偏好|规矩|规则|路径|格式)|永远不要|严禁再|默认(?:都)?(?:用|放|存|按|把|写|读)|\b(?:from now on|always\s+\w+|never\s+\w+|do not ever|by default(?:\s+always)?|in all (?:future )?responses|make it a rule)\b)/i;
+  /(以后.*(?:都|一律|默认|必须|务必|遵守|先|只|保持|生成|放|存|改|写|用|按|别|不要|禁止|严禁)|记住.*(?:习惯|偏好|规矩|规则|路径|格式)|永远(?:不要|别|都)|严禁再|默认(?:都)?(?:用|放|存|按|把|写|读|保留|先|保持|遵守|开启|关闭)|\b(?:from now on|always\s+\w+|never\s+\w+|do not ever|by default(?:\s+always)?|in all (?:future )?responses|make it a rule)\b)/i;
 
 const DIRECT_PREF_RE =
-  /(?:^(?:please\s+)?(?:don't|do not|stop|avoid)\s+(?:use|using|add|adding|include|including|output|outputting)\b|^(?:请)?(?:不要|别|禁止|严禁)(?:再)?(?:使用|用|加|带|输出))/i;
+  /(?:^(?:please\s+)?(?:don't|do not|stop|avoid)\s+(?:use|using|add|adding|include|including|output|outputting|skip|skipping|omit|omitting|hardcode|hardcoding)\b|^(?:请)?(?:不要|别|禁止|严禁)(?:再|每次(?:都)?|总是)?(?:使用|用|加|带|输出|省略|跳过|编造|猜测|覆盖|写死|硬编码))/i;
+
+const ONE_OFF_TASK_ACTION_RE =
+  /(?:跟我装|帮我装|给我装|直接你帮我|你帮我装|帮我把这|把这个|这一版|上一版|这个视频|这段提示词|先帮我|这回帮我|别到时候|让我看看)/i;
+
+const TERMINAL_BANNER_OR_LOG_RE =
+  /(?:={6,}|-{10,}|#{6,}|^\[\d+\/\d+\]|^(?:traceback|error:|exception:|exit code|command exited)\b)/im;
+
+const MARKDOWN_BULLET_PASTE_RE = /^(?:\*\s+|\-\s+\*\*|\d+\.\s+\*\*)/;
 
 const SINGLE_FILE_PATH_RE =
   /(?:[A-Za-z0-9_.-]+[\/\\][A-Za-z0-9_.-]+|\b[A-Za-z0-9_-]+\.(?:tsx?|jsx?|mjs|cjs|py|rs|go|java|vue|css|html|json|ya?ml|toml|sql|sh|ps1)\b)/;
+
+const ZH_CONCEPT_SLOTS = [
+  { slot: "emoji", re: /emoji|表情符号|表情包|表情/i },
+  { slot: "plain-language", re: /通俗易懂|大白话|小白能?看懂|说人话/i },
+  { slot: "filler-words", re: /客套话?|垫话|废话|寒暄/i },
+  { slot: "zh-cn", re: /简体中文|中文回复|中文回答|用中文/i },
+  { slot: "unit-tests", re: /单元测试|单测|自动化测试/i },
+  { slot: "comments", re: /写注释|加注释|中文注释|注释/i },
+  { slot: "hardcoding", re: /硬编码|写死/i },
+  { slot: "backup-first", re: /先备份|保留旧版|不要覆盖|不覆盖/i, canonicalPolarity: "pos" },
+  { slot: "verify-first", re: /实测|跑测试|先验证/i },
+  { slot: "docs", re: /文档|docs/i },
+];
+
+export const DEFAULT_STALE_DAYS = 14;
 
 const POLITE_PREFIX_RE =
   /^(?:please|can you|could you|would you|remember to|make sure to|don't forget to|请|帮我|麻烦|记得|务必)\s+/i;
 
 const CHITCHAT_QUERY_RE =
-  /^(?:what\s+(?:is|are|was|were)|who\s+(?:is|was|are)|tell\s+me\s+about|explain\s+(?:what|why|how)|give\s+me\s+a\s+(?:history|summary|joke|story)|history\s+of|什么是|谁是|介绍一下|给我讲讲|科普一下)\b/i;
+  /^(?:what\s+(?:is|are|was|were)|who\s+(?:is|was|are)|tell\s+me\s+about|explain\s+(?:what|why|how)|give\s+me\s+a\s+(?:history|summary|joke|story)|history\s+of|什么是|谁是|介绍一下|给我讲讲|科普一下|为什么|你确定|你看能不能|这个不行|你的.{0,12}不够|那我想|登[录陆]好了|上一版|v\d+\.\d+\s*在)/i;
 
 const WORKFLOW_ACTION_RE =
   /\b(?:inspect|verify|check|test|run|build|deploy|refactor|lint|audit|fix|debug|analyze|review|generate|export|render|benchmark|migrate|scan|extract|compile|format|validate|compare|profile|trace|reproduce)\b|(?:检查|排查|验证|测试|构建|运行|重构|审计|审查|修复|分析|生成|导出|渲染|对比|核对|提取|编译|部署|扫描|拆解|追问|复现|回测)/i;
@@ -377,10 +400,12 @@ export function writeFileAtomicSync(filePath, content) {
  * Cross-process advisory lock using kernel-atomic O_CREAT | O_EXCL (`"wx"`).
  * Auto-evicts stale locks (>10s) and fails open if lock dir is unwritable.
  */
-export function withDataLock(dataDir, fn, timeoutMs = 3000) {
+export function withDataLock(dataDir, fn, timeoutMs = 8000) {
   const lockPath = path.join(dataDir, ".evolve.lock");
+  const isWin = process.platform === "win32";
   let acquired = false;
   let fd = null;
+  let transientErrCount = 0;
   try {
     fs.mkdirSync(dataDir, { recursive: true });
     const deadline = Date.now() + timeoutMs;
@@ -401,11 +426,45 @@ export function withDataLock(dataDir, fn, timeoutMs = 3000) {
           }
           fd = null;
         }
-        if (err?.code !== "EEXIST") {
+        const code = err?.code;
+        const isTransient =
+          code === "EBUSY" || (isWin && (code === "EPERM" || code === "EACCES"));
+        if (isTransient) {
+          // Windows NTFS 上并发删除（DELETE_PENDING）或句柄瞬时争用会报 EPERM/EACCES/EBUSY；
+          // 仅做有界退避重试，同时拦截非文件占位（如只读目录）或永久只读锁文件导致的 8 秒挂死
+          transientErrCount += 1;
+          let lockExists = false;
+          try {
+            const st = fs.lstatSync(lockPath);
+            lockExists = true;
+            if (!st.isFile()) {
+              break;
+            }
+            if (Date.now() - st.mtimeMs > 10000) {
+              try {
+                fs.rmSync(lockPath, { force: true });
+              } catch {
+                // Ignore immutable stale lock removal failure
+              }
+            }
+          } catch {
+            lockExists = false;
+          }
+          if ((!lockExists && transientErrCount > 6) || transientErrCount > 25) {
+            break;
+          }
+          sleepSyncMs(12 + Math.floor(Math.random() * 10));
+          continue;
+        }
+        if (code !== "EEXIST") {
           break;
         }
+        transientErrCount = 0;
         try {
-          const st = fs.statSync(lockPath);
+          const st = fs.lstatSync(lockPath);
+          if (!st.isFile()) {
+            break;
+          }
           if (Date.now() - st.mtimeMs > 10000) {
             fs.rmSync(lockPath, { force: true });
             continue;
@@ -447,13 +506,63 @@ export function writeJsonSafe(filePath, obj) {
   writeFileAtomicSync(filePath, JSON.stringify(obj, null, 2) + "\n");
 }
 
+/**
+ * 读取标记台账（兼容旧版纯字符串数组与 v2 结构化 { schema: 2, entries } 对象），
+ * 同时合并历史 promoted_keys.json。
+ */
+export function readMarkedLedger(paths) {
+  const rawMain = readJsonSafe(paths.ignoredPath, null);
+  const rawLegacy = readJsonSafe(paths.legacyPromotedPath, []);
+  const entries = {};
+
+  if (Array.isArray(rawMain)) {
+    for (const k of rawMain) {
+      if (typeof k === "string" && k.trim()) {
+        entries[k] = { mode: "ignored", at: null, ruleId: null };
+      }
+    }
+  } else if (rawMain && typeof rawMain === "object" && rawMain.entries && typeof rawMain.entries === "object") {
+    for (const [k, v] of Object.entries(rawMain.entries)) {
+      if (!k.trim()) continue;
+      if (v && typeof v === "object") {
+        entries[k] = {
+          mode: v.mode === "promoted" ? "promoted" : "ignored",
+          at: v.at || null,
+          ruleId: v.ruleId || null,
+        };
+      } else {
+        entries[k] = { mode: "ignored", at: null, ruleId: null };
+      }
+    }
+  }
+
+  if (Array.isArray(rawLegacy)) {
+    for (const k of rawLegacy) {
+      if (typeof k === "string" && k.trim() && !entries[k]) {
+        entries[k] = { mode: "promoted", at: null, ruleId: null };
+      }
+    }
+  }
+
+  return { schema: 2, entries };
+}
+
+export function writeMarkedLedger(paths, ledger) {
+  const safeEntries = {};
+  for (const [k, v] of Object.entries(ledger?.entries || {})) {
+    if (!k.trim()) continue;
+    safeEntries[k] = {
+      mode: v?.mode === "promoted" ? "promoted" : "ignored",
+      at: v?.at || new Date().toISOString(),
+      ruleId: v?.ruleId || null,
+    };
+  }
+  writeJsonSafe(paths.ignoredPath, { schema: 2, entries: safeEntries });
+}
+
 export function readMarkedKeys(paths) {
-  const a = readJsonSafe(paths.ignoredPath, []);
-  const b = readJsonSafe(paths.legacyPromotedPath, []);
-  return new Set([
-    ...(Array.isArray(a) ? a : []),
-    ...(Array.isArray(b) ? b : []),
-  ]);
+  const ledger = readMarkedLedger(paths);
+  return new Set(Object.keys(ledger.entries));
 }
 
 export function createEmptyProfile() {
@@ -618,7 +727,9 @@ function safeFileSize(filePath) {
 export function renderHydrationTargets(paths, profileInput) {
   const profile = profileInput || readProfile(paths);
   const rawConst = String(profile.rawConstitutionMarkdown || "").trim();
-  const allRules = Array.isArray(profile.rules) ? profile.rules : [];
+  const allRules = Array.isArray(profile.rules)
+    ? profile.rules.filter((r) => r && typeof r === "object" && !Array.isArray(r))
+    : [];
   const alwaysRules = allRules.filter((r) => !r.trigger || r.trigger === "always_on");
   const scopedRules = allRules.filter((r) => r.trigger && r.trigger !== "always_on");
 
@@ -642,13 +753,24 @@ export function renderHydrationTargets(paths, profileInput) {
   const totalAlwaysBytes = baseTrackedBytes + alwaysLocalBytes;
 
   const scopedFiles = new Map();
+  // 预留 alwaysLocalFile（小写）防止 id="always"/"ALWAYS" 等作用域规则覆写个人常驻宪章，同时规避 Windows NTFS 大小写碰撞
+  const usedLowerNames = new Set([path.basename(paths.alwaysLocalFile).toLowerCase()]);
   for (const r of scopedRules) {
-    let slug = slugifyRuleId(r.id);
+    const baseSlug = slugifyRuleId(r.id);
+    let slug = baseSlug;
     let fileName = `evolved-${slug}.local.md`;
-    if (scopedFiles.has(fileName)) {
-      slug = `${slug}-${shortHash(r.id).slice(0, 6)}`;
+    if (usedLowerNames.has(fileName.toLowerCase())) {
+      const hash = shortHash(r.id).slice(0, 6);
+      slug = `${baseSlug}-${hash}`;
       fileName = `evolved-${slug}.local.md`;
+      let suffix = 2;
+      while (usedLowerNames.has(fileName.toLowerCase())) {
+        slug = `${baseSlug}-${hash}-${suffix}`;
+        fileName = `evolved-${slug}.local.md`;
+        suffix += 1;
+      }
     }
+    usedLowerNames.add(fileName.toLowerCase());
     const fm = ["---"];
     if (r.trigger === "glob") {
       fm.push("trigger: glob");
@@ -680,6 +802,129 @@ export function renderHydrationTargets(paths, profileInput) {
 }
 
 /**
+ * 统一前置校验常驻规则 4,000B 预算与单条作用域规则 24,000B 上限，
+ * 必须在写入 profile.json 之前调用以杜绝脏写失步。
+ */
+export function validateHydrationLimits(rendered, { enforceBudget = true } = {}) {
+  if (enforceBudget && rendered.totalAlwaysBytes > MAX_RULES_BYTES) {
+    return {
+      ok: false,
+      error: "RULES_BUDGET_EXCEEDED",
+      bytes: rendered.totalAlwaysBytes,
+      totalAlwaysBytes: rendered.totalAlwaysBytes,
+      baseTrackedBytes: rendered.baseTrackedBytes,
+      alwaysLocalBytes: rendered.alwaysLocalBytes,
+      scopedCount: rendered.scopedFiles.size,
+      limit: MAX_RULES_BYTES,
+    };
+  }
+  for (const item of rendered.scopedFiles.values()) {
+    if (item.bytes > MAX_SINGLE_RULE_FILE_BYTES) {
+      return {
+        ok: false,
+        error: "SCOPED_RULE_FILE_TOO_LARGE",
+        id: item.id,
+        bytes: item.bytes,
+        totalAlwaysBytes: rendered.totalAlwaysBytes,
+        baseTrackedBytes: rendered.baseTrackedBytes,
+        alwaysLocalBytes: rendered.alwaysLocalBytes,
+        scopedCount: rendered.scopedFiles.size,
+        limit: MAX_SINGLE_RULE_FILE_BYTES,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * 计算每条规则与个人宪章的独立 UTF-8 字节占用明细，供 CLI 与侧栏预算瘦身使用。
+ */
+export function computeRuleByteBreakdown(paths, profileInput) {
+  const profile = profileInput || readProfile(paths);
+  const rendered = renderHydrationTargets(paths, profile);
+  const rawConst = String(profile.rawConstitutionMarkdown || "").trim();
+  const constitutionBytes = rawConst ? Buffer.byteLength(rawConst, "utf8") : 0;
+  const allRules = Array.isArray(profile.rules) ? profile.rules : [];
+
+  const rules = allRules.map((r) => {
+    const trig = r.trigger || "always_on";
+    let bytes = 0;
+    let fileName = path.basename(paths.alwaysLocalFile);
+    if (trig === "always_on") {
+      bytes = Buffer.byteLength(formatRuleBullet(r) + "\n", "utf8");
+    } else {
+      for (const [fName, item] of rendered.scopedFiles.entries()) {
+        if (item.id === r.id) {
+          bytes = item.bytes;
+          fileName = fName;
+          break;
+        }
+      }
+    }
+    return {
+      id: r.id,
+      trigger: trig,
+      globs: r.globs || "",
+      description: r.description || "",
+      text: r.text || "",
+      supersedes: r.supersedes || null,
+      updatedAt: r.updatedAt || null,
+      bytes,
+      fileName,
+    };
+  });
+
+  return {
+    baseTrackedBytes: rendered.baseTrackedBytes,
+    constitutionBytes,
+    alwaysLocalBytes: rendered.alwaysLocalBytes,
+    totalAlwaysBytes: rendered.totalAlwaysBytes,
+    maxRulesBytes: MAX_RULES_BYTES,
+    remainingBytes: MAX_RULES_BYTES - rendered.totalAlwaysBytes,
+    rules,
+  };
+}
+
+/**
+ * 精准识别孤立的 `evolved-*.local.md` 文件，同时兼容 Windows/macOS（大小写不敏感）与 Linux ext4（大小写敏感）：
+ * - 磁盘条目与预期名精确匹配 -> 合法保留；
+ * - 小写名不在预期集合中 -> 必为孤立文件；
+ * - 小写名在预期集合中但大小写不同：若精确预期文件也并存于目录，或按精确预期名探测不存在（大小写敏感 FS），
+ *   则判定为多余/孤立文件；仅当目录为大小写不敏感 FS 且指向同一文件时豁免，防止误删唯一有效规则。
+ */
+export function findOrphanLocalRuleFiles(
+  rulesDir,
+  expectedExactNames,
+  { readdirSync = fs.readdirSync, existsSync = fs.existsSync } = {}
+) {
+  const expectedExact = new Set(expectedExactNames);
+  const expectedLowerToExact = new Map();
+  for (const name of expectedExact) {
+    expectedLowerToExact.set(name.toLowerCase(), name);
+  }
+  const diskEntries = readdirSync(rulesDir);
+  const diskExactSet = new Set(diskEntries);
+  const orphans = [];
+  for (const entry of diskEntries) {
+    if (!/^evolved-.*\.local\.md$/i.test(entry)) continue;
+    if (expectedExact.has(entry)) continue;
+    const canonical = expectedLowerToExact.get(entry.toLowerCase());
+    if (!canonical) {
+      orphans.push(entry);
+      continue;
+    }
+    if (diskExactSet.has(canonical)) {
+      orphans.push(entry);
+      continue;
+    }
+    if (!existsSync(path.join(rulesDir, canonical))) {
+      orphans.push(entry);
+    }
+  }
+  return orphans;
+}
+
+/**
  * Pure read-only inspection of profile health, budget metrics, and .local.md sync status.
  * Never mutates or deletes files on disk (safe for status, dashboard-data, doctor, and read-only FS).
  */
@@ -706,6 +951,7 @@ export function inspectHydrationState(paths) {
       ok: false,
       profileOk: false,
       inSync: false,
+      orphanFiles: [],
       error: checked.error,
       totalAlwaysBytes: baseTrackedBytes + alwaysLocalBytes,
       baseTrackedBytes,
@@ -715,6 +961,11 @@ export function inspectHydrationState(paths) {
   }
 
   const rendered = renderHydrationTargets(paths, checked.profile);
+  const expectedExactNames = new Set(rendered.scopedFiles.keys());
+  if (rendered.alwaysContent) {
+    expectedExactNames.add(path.basename(paths.alwaysLocalFile));
+  }
+  const orphanFiles = [];
   let inSync = true;
   try {
     if (rendered.alwaysContent) {
@@ -730,6 +981,12 @@ export function inspectHydrationState(paths) {
       const diskScoped = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : null;
       if (diskScoped !== item.content) inSync = false;
     }
+    if (fs.existsSync(paths.rulesDir) && fs.statSync(paths.rulesDir).isDirectory()) {
+      for (const orphan of findOrphanLocalRuleFiles(paths.rulesDir, expectedExactNames)) {
+        orphanFiles.push(orphan);
+        inSync = false;
+      }
+    }
   } catch {
     inSync = false;
   }
@@ -738,6 +995,7 @@ export function inspectHydrationState(paths) {
     ok: true,
     profileOk: true,
     inSync,
+    orphanFiles,
     error: null,
     totalAlwaysBytes: rendered.totalAlwaysBytes,
     baseTrackedBytes: rendered.baseTrackedBytes,
@@ -771,32 +1029,9 @@ export function hydrateProfileToLocalRules(paths, profileInput, { enforceBudget 
   }
 
   const rendered = renderHydrationTargets(paths, activeProfile);
-  if (enforceBudget && rendered.totalAlwaysBytes > MAX_RULES_BYTES) {
-    return {
-      ok: false,
-      error: "RULES_BUDGET_EXCEEDED",
-      bytes: rendered.totalAlwaysBytes,
-      totalAlwaysBytes: rendered.totalAlwaysBytes,
-      baseTrackedBytes: rendered.baseTrackedBytes,
-      alwaysLocalBytes: rendered.alwaysLocalBytes,
-      scopedCount: rendered.scopedFiles.size,
-      limit: MAX_RULES_BYTES,
-    };
-  }
-  for (const item of rendered.scopedFiles.values()) {
-    if (item.bytes > MAX_SINGLE_RULE_FILE_BYTES) {
-      return {
-        ok: false,
-        error: "SCOPED_RULE_FILE_TOO_LARGE",
-        id: item.id,
-        bytes: item.bytes,
-        totalAlwaysBytes: rendered.totalAlwaysBytes,
-        baseTrackedBytes: rendered.baseTrackedBytes,
-        alwaysLocalBytes: rendered.alwaysLocalBytes,
-        scopedCount: rendered.scopedFiles.size,
-        limit: MAX_SINGLE_RULE_FILE_BYTES,
-      };
-    }
+  const limitCheck = validateHydrationLimits(rendered, { enforceBudget });
+  if (!limitCheck.ok) {
+    return limitCheck;
   }
 
   try {
@@ -816,8 +1051,10 @@ export function hydrateProfileToLocalRules(paths, profileInput, { enforceBudget 
       writes += 1;
     }
 
-    const expectedNames = new Set(rendered.scopedFiles.keys());
-    if (rendered.alwaysContent) expectedNames.add(path.basename(paths.alwaysLocalFile));
+    const expectedExactNames = new Set(rendered.scopedFiles.keys());
+    if (rendered.alwaysContent) {
+      expectedExactNames.add(path.basename(paths.alwaysLocalFile));
+    }
 
     for (const [name, item] of rendered.scopedFiles.entries()) {
       const target = path.join(paths.rulesDir, name);
@@ -828,11 +1065,9 @@ export function hydrateProfileToLocalRules(paths, profileInput, { enforceBudget 
       }
     }
 
-    for (const entry of fs.readdirSync(paths.rulesDir)) {
-      if (/^evolved-.*\.local\.md$/i.test(entry) && !expectedNames.has(entry)) {
-        fs.rmSync(path.join(paths.rulesDir, entry), { force: true });
-        writes += 1;
-      }
+    for (const orphan of findOrphanLocalRuleFiles(paths.rulesDir, expectedExactNames)) {
+      fs.rmSync(path.join(paths.rulesDir, orphan), { force: true });
+      writes += 1;
     }
 
     return {
@@ -1116,10 +1351,33 @@ export function extractBinaryStem(cmdLine) {
 
 export function normalizeAsr(text) {
   return String(text || "")
-    .replace(/第一[行型星性]原理|[dD]型原理/g, "第一性原理")
+    .replace(/第一[行型星性弯]原理|从第一弯出|[dD]型原理/g, "第一性原理")
+    .replace(/自净化管家/g, "自进化管家")
     .replace(/苏格拉[底地弟]/g, "苏格拉底")
     .replace(/对抗[式是事]审查/g, "对抗式审查")
     .replace(/\bj\s*e\s*v\b/gi, "JEV");
+}
+
+/**
+ * 剥离代码块、反引号、括号内英文引文与书名号内容，避免粘贴提示词或代码片段中的
+ * `never` / `always` 词汇触发 directive_rule 误报。
+ */
+export function stripQuotedAndCodeSpans(text) {
+  let s = String(text || "");
+  s = s.replace(/```[\s\S]*?```/g, " ");
+  s = s.replace(/`[^`]*`/g, " ");
+  s = s.replace(/[（(][^()（）]{0,260}[)）]/g, (m) => (/[A-Za-z]{3,}/.test(m) ? " " : m));
+  s = s.replace(/《[^》]*》/g, " ");
+  return s.replace(/\s+/g, " ").trim();
+}
+
+export function isNoisyPasteOrBanner(text) {
+  const s = String(text || "").trim();
+  if (!s) return true;
+  if (TERMINAL_BANNER_OR_LOG_RE.test(s)) return true;
+  if (MARKDOWN_BULLET_PASTE_RE.test(s)) return true;
+  if (s.includes("```")) return true;
+  return false;
 }
 
 export function shortHash(text) {
@@ -1172,11 +1430,53 @@ export function buildRuleSemanticKey(clause) {
     }
   }
 
+  // 中文及中英混排偏好：优先通过明确规范概念槽位收敛同义表达；
+  // 含非概念词表英文词且伴有丰富中文动词/宾语时，必须混入中文实词哈希防止 `.env`/`git` 跨语义误碰撞。
+  const matchedZhConceptItems = [];
+  for (const item of ZH_CONCEPT_SLOTS) {
+    if (item.re.test(clean)) matchedZhConceptItems.push(item);
+  }
+  const embeddedEn = (clean.toLowerCase().match(/[a-z][a-z0-9_.+-]{1,24}/g) || [])
+    .map((t) => t.replace(/^[.+-]+|[.+-]+$/g, ""))
+    .filter((t) => t.length >= 2 && !RULE_STOPWORDS.has(t))
+    .map(singularizeWord);
   const strippedZh = clean
     .toLowerCase()
-    .replace(/(?:请|帮我|麻烦|以后|永远|一律|默认|都|每次|记住(?:我的)?(?:习惯|偏好|规矩|规则)?)/g, "")
-    .replace(/\s+/g, "");
-  return `rule:${polarity}:${shortHash(strippedZh.slice(0, 64))}`;
+    .replace(
+      /(?:请|帮我|麻烦|以后|今后|永远|一律|默认|必须|务必|都|每次|回复|回答|里面|里|中|的|把|在|不要|别|禁止|严禁|禁用|使用|用|加|输出|记住(?:我的)?(?:习惯|偏好|规矩|规则)?)/g,
+      ""
+    )
+    .replace(/[\s，,。；;！!？?：:、"'`~·()（）\[\]【】]/g, "");
+  const residualCjk = strippedZh.replace(/[a-z0-9_.+-]+/g, "");
+
+  if (matchedZhConceptItems.length > 0) {
+    const slotNames = matchedZhConceptItems.map((it) => it.slot);
+    // 规范极性槽位（如 backup-first 同时包含“先备份”与“不要覆盖”）在单槽位命中时统一极性，防止正反分裂
+    const effectivePolarity =
+      matchedZhConceptItems.length === 1 && matchedZhConceptItems[0].canonicalPolarity
+        ? matchedZhConceptItems[0].canonicalPolarity
+        : polarity;
+    for (const t of embeddedEn) {
+      if (!slotNames.includes(t)) slotNames.push(t);
+    }
+    const uniqConceptSlots = Array.from(new Set(slotNames)).sort();
+    if (uniqConceptSlots.length <= 3) {
+      return `rule:${effectivePolarity}:${uniqConceptSlots.join("-")}`;
+    }
+  }
+
+  // 未命中概念槽位但包含英文技术词：仅当剥离通用停用词后无剩余中文实词（实质上纯靠英文词表意，
+  // 如“以后不要用 markdown”）时直接用英文词聚类；只要存在差异化中文动词/宾语，必须拼接中文实词哈希，
+  // 杜绝“严禁修改 .env”与“严禁提交 .env”错误合并。
+  const uniqEn = Array.from(new Set(embeddedEn)).sort();
+  if (uniqEn.length > 0) {
+    if (uniqEn.length <= 3 && residualCjk.length === 0) {
+      return `rule:${polarity}:${uniqEn.join("-")}`;
+    }
+    return `rule:${polarity}:${uniqEn.slice(0, 2).join("-")}:${shortHash((strippedZh || clean).slice(0, 64))}`;
+  }
+
+  return `rule:${polarity}:${shortHash((strippedZh || clean).slice(0, 64))}`;
 }
 
 /** Build a user-agnostic workflow skeleton normalizing URLs, literals, relative/abs paths, files, and numbers. */
@@ -1204,11 +1504,20 @@ export function isSubstantialWorkflow(skeleton, rawText = "") {
   if (!WORKFLOW_ACTION_RE.test(rawText) && !WORKFLOW_ACTION_RE.test(skeleton)) {
     return false;
   }
+  const hasStructuredPlaceholder = /<(?:url|path|file)>/.test(skeleton);
   const withoutPlaceholders = skeleton.replace(/<(?:url|str|path|file|num)>/g, " ").trim();
   const hasCjk = /[\u4e00-\u9fa5]/.test(withoutPlaceholders);
   if (hasCjk) {
-    return withoutPlaceholders.replace(/\s+/g, "").length >= 8;
+    const cjkCleanLen = withoutPlaceholders.replace(/\s+/g, "").length;
+    if (cjkCleanLen < 8) return false;
+    // 长段中文自由口语叙述跨会话字面复现概率趋近于 0，收紧上限防观察池退化为 count=1 聊天日志
+    const maxLen = hasStructuredPlaceholder ? 110 : 52;
+    if (cjkCleanLen > maxLen) return false;
+    const commaCount = (skeleton.match(/[,，]/g) || []).length;
+    if (!hasStructuredPlaceholder && commaCount >= 2) return false;
+    return true;
   }
+  if (skeleton.length > 160) return false;
   const words = withoutPlaceholders.split(/\s+/).filter(Boolean);
   return words.length >= 4;
 }
@@ -1279,10 +1588,23 @@ export function splitUtteranceClauses(text) {
   return finalClauses;
 }
 
-function isRuleDirectiveClause(clause) {
-  if (META_LEADIN_ONLY_RE.test(clause)) return false;
-  if (DURABLE_RULE_RE.test(clause)) return true;
-  if (DIRECT_PREF_RE.test(clause) && !SINGLE_FILE_PATH_RE.test(clause)) return true;
+export function isRuleDirectiveClause(clause) {
+  const raw = String(clause || "").trim();
+  if (!raw || raw.length > 180) return false;
+  if (isNoisyPasteOrBanner(raw)) return false;
+  if (META_LEADIN_ONLY_RE.test(raw)) return false;
+
+  const clean = stripQuotedAndCodeSpans(raw);
+  if (!clean || clean.length < 4) return false;
+
+  if (DURABLE_RULE_RE.test(clean)) return true;
+  if (
+    DIRECT_PREF_RE.test(clean) &&
+    !SINGLE_FILE_PATH_RE.test(clean) &&
+    (!ONE_OFF_TASK_ACTION_RE.test(clean) || EXPLICIT_FUTURE_ANCHOR_RE.test(clean))
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -1420,33 +1742,39 @@ export function handleStop(payload, paths) {
 
     if (workflowClauses.length > 0) {
       const joined = workflowClauses.join(", ");
-      const matchedOps = METHOD_OPERATORS.filter((op) => op.re.test(joined))
-        .map((op) => op.id)
-        .sort();
-      if (matchedOps.length >= 2) {
-        appendObs(paths.obsPath, {
-          schema: 2,
-          ts: new Date().toISOString(),
-          convId,
-          kind: "workflow_motif",
-          trust: "user_utterance",
-          key: `motif:method:${matchedOps.join("+")}`,
-          operators: matchedOps,
-          sample: joined.slice(0, 180),
-        });
-      } else {
-        const skeleton = buildWorkflowSkeleton(joined);
-        if (isSubstantialWorkflow(skeleton, joined) && !/<REDACTED_SECRET>/.test(joined)) {
+      const noisyWhole =
+        isNoisyPasteOrBanner(withoutSlashPrefix) ||
+        isNoisyPasteOrBanner(joined) ||
+        joined.length > 480;
+      if (!noisyWhole) {
+        const matchedOps = METHOD_OPERATORS.filter((op) => op.re.test(joined))
+          .map((op) => op.id)
+          .sort();
+        if (matchedOps.length >= 2) {
           appendObs(paths.obsPath, {
             schema: 2,
             ts: new Date().toISOString(),
             convId,
             kind: "workflow_motif",
             trust: "user_utterance",
-            key: `motif:${shortHash(skeleton)}`,
-            skeleton: skeleton.slice(0, 160),
+            key: `motif:method:${matchedOps.join("+")}`,
+            operators: matchedOps,
             sample: joined.slice(0, 180),
           });
+        } else if (joined.length <= 260) {
+          const skeleton = buildWorkflowSkeleton(joined);
+          if (isSubstantialWorkflow(skeleton, joined) && !/<REDACTED_SECRET>/.test(joined)) {
+            appendObs(paths.obsPath, {
+              schema: 2,
+              ts: new Date().toISOString(),
+              convId,
+              kind: "workflow_motif",
+              trust: "user_utterance",
+              key: `motif:${shortHash(skeleton)}`,
+              skeleton: skeleton.slice(0, 160),
+              sample: joined.slice(0, 180),
+            });
+          }
         }
       }
     }
@@ -1454,46 +1782,103 @@ export function handleStop(payload, paths) {
   });
 }
 
+/** 严格归一化观测记录信任标签：仅严格等于 "user_utterance" 视为可信，阻断非字符串与空白伪装。 */
+function normalizeObservationTrust(rawTrust, key) {
+  if (String(key || "").startsWith("cli:")) {
+    return "untrusted_tool_trace";
+  }
+  if (rawTrust === "user_utterance") {
+    return "user_utterance";
+  }
+  if (typeof rawTrust === "string") {
+    const trimmed = rawTrust.trim();
+    if (trimmed && trimmed !== "user_utterance") {
+      return trimmed;
+    }
+  }
+  return "unknown";
+}
+
 /** Aggregate observations into deduplicated candidates excluding ignored/promoted keys. */
-export function aggregateCandidates(paths) {
+export function aggregateCandidates(paths, { staleDays = DEFAULT_STALE_DAYS, nowMs = Date.now() } = {}) {
   if (!fs.existsSync(paths.obsPath)) return [];
   const ignored = readMarkedKeys(paths);
   const lines = fs.readFileSync(paths.obsPath, "utf8").split(/\r?\n/).filter(Boolean);
   const map = new Map();
+  const taintedByKey = new Map();
+  const staleCutoffMs = nowMs - Math.max(1, Number(staleDays) || DEFAULT_STALE_DAYS) * 24 * 60 * 60 * 1000;
 
   for (const line of lines) {
     try {
       const rec = JSON.parse(line);
       if (!rec?.key || ignored.has(rec.key)) continue;
+      const recTrust = normalizeObservationTrust(rec.trust, rec.key);
+      // 无论是否因自命令样本跳过计次，只要同一 key 在账本中出现过非 user_utterance 记录即记录单调污点，
+      // 保证 aggregateCandidates、dashboard-data、面板 UI 与 promote-to-rule 全账本检查语义 100% 一致
+      if (recTrust !== "user_utterance") {
+        const prevTaint = taintedByKey.get(rec.key);
+        if (!prevTaint || prevTaint === "unknown") {
+          taintedByKey.set(rec.key, recTrust);
+        }
+      }
       if (rec.kind === "workflow_motif" && SELF_SKILL_CMD_RE.test(String(rec.sample || ""))) {
         continue;
       }
+      const tsStr = rec.ts || null;
       const cur = map.get(rec.key) || {
         key: rec.key,
         kind: rec.kind,
-        trust: rec.trust,
+        trust: recTrust,
         count: 0,
         convs: new Set(),
         sample: rec.sample || rec.clause || rec.skeleton || "",
+        firstSeenAt: tsStr,
+        lastSeenAt: tsStr,
       };
+      if (recTrust !== "user_utterance") {
+        if (cur.trust === "user_utterance" || !cur.trust || cur.trust === "unknown") {
+          cur.trust = recTrust;
+        }
+      }
       cur.count += 1;
       cur.convs.add(rec.convId || "default");
       if (rec.sample || rec.clause) cur.sample = rec.sample || rec.clause;
+      if (tsStr) {
+        if (!cur.firstSeenAt || tsStr < cur.firstSeenAt) cur.firstSeenAt = tsStr;
+        if (!cur.lastSeenAt || tsStr > cur.lastSeenAt) cur.lastSeenAt = tsStr;
+      }
       map.set(rec.key, cur);
     } catch {
       // Skip malformed JSONL lines
     }
   }
 
-  return Array.from(map.values()).map((item) => ({
-    key: item.key,
-    kind: item.kind,
-    trust: item.trust,
-    count: item.count,
-    conversations: item.convs.size,
-    mature: item.count >= 3 && item.convs.size >= 2,
-    sample: item.sample,
-  }));
+  return Array.from(map.values())
+    .map((item) => {
+      const taint = taintedByKey.get(item.key);
+      const effectiveTrust = taint || item.trust;
+      const mature = item.count >= 3 && item.convs.size >= 2;
+      const lastMs = item.lastSeenAt ? Date.parse(item.lastSeenAt) : NaN;
+      const stale = !mature && item.count === 1 && Number.isFinite(lastMs) && lastMs < staleCutoffMs;
+      return {
+        key: item.key,
+        kind: item.kind,
+        trust: effectiveTrust,
+        count: item.count,
+        conversations: item.convs.size,
+        mature,
+        stale,
+        firstSeenAt: item.firstSeenAt,
+        lastSeenAt: item.lastSeenAt,
+        sample: item.sample,
+      };
+    })
+    .sort((a, b) => {
+      if (a.mature !== b.mature) return a.mature ? -1 : 1;
+      if (a.stale !== b.stale) return a.stale ? 1 : -1;
+      if (b.count !== a.count) return b.count - a.count;
+      return String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || ""));
+    });
 }
 
 export function handleSessionStart(paths) {

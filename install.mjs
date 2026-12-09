@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Cross-platform installer & lossless v1/personal-edition upgrader for agy-self-evolve v2.0.
+ * Cross-platform installer & lossless v1/personal-edition upgrader for agy-self-evolve v2.1.
  * Usage:
  *   node install.mjs [--target <pluginDir>] [--data-dir <dataDir>] [--dry-run]
  */
@@ -12,8 +12,9 @@ import {
   getPaths,
   writeFileAtomicSync,
   withDataLock,
-  readJsonSafe,
   writeJsonSafe,
+  readMarkedLedger,
+  writeMarkedLedger,
   createEmptyProfile,
   normalizeAntigravityGlobs,
   hydrateProfileToLocalRules,
@@ -34,6 +35,7 @@ const RUNTIME_ITEMS = [
   "assets",
   "presets",
   "scripts",
+  "sidecars",
   "skills",
 ];
 
@@ -298,12 +300,10 @@ function main() {
       }
     }
 
-    // 3. Merge legacy promoted_keys.json & scrub self-triggered observation noise
+    // 3. Merge legacy promoted_keys.json safely into v2 structured ledger & scrub self-triggered observation noise
     if (fs.existsSync(targetPaths.legacyPromotedPath)) {
-      const oldKeys = readJsonSafe(targetPaths.legacyPromotedPath, []);
-      const curKeys = readJsonSafe(targetPaths.ignoredPath, []);
-      const merged = Array.from(new Set([...curKeys, ...oldKeys]));
-      writeJsonSafe(targetPaths.ignoredPath, merged);
+      const mergedLedger = readMarkedLedger(targetPaths);
+      writeMarkedLedger(targetPaths, mergedLedger);
     }
     const cleanedSelfTriggers = cleanSelfTriggeredObservations(
       targetPaths.obsPath,
